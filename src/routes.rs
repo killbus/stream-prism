@@ -3,7 +3,7 @@ use axum::{
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::get,
-    Router,
+    Json, Router,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -17,11 +17,16 @@ use crate::formatter::m3u::M3uFormatter;
 
 pub fn app(registry: Arc<ProviderRegistry>) -> Router {
     Router::new()
+        .route("/health", get(handle_health))
         .route("/feed/rss", get(handle_rss))
         .route("/feed/m3u", get(handle_m3u))
         .route("/resolve", get(handle_resolve))
         .layer(TraceLayer::new_for_http())
         .with_state(registry)
+}
+
+async fn handle_health() -> impl IntoResponse {
+    Json(serde_json::json!({"status": "ok"}))
 }
 
 async fn handle_rss(
@@ -35,6 +40,11 @@ async fn handle_rss(
     };
 
     info!("Received RSS request for URL: {}", url);
+
+    // Reject non-http(s) URLs to prevent SSRF via wrapper
+    if !url.starts_with("http://") && !url.starts_with("https://") {
+        return (StatusCode::BAD_REQUEST, "Only http/https URLs are supported").into_response();
+    }
 
     // Fetch unified feed (I/O operation)
     let feed = match registry.fetch_feed(url).await {
@@ -92,6 +102,11 @@ async fn handle_m3u(
 
     info!("Received M3U request for URL: {}", url);
 
+    // Reject non-http(s) URLs to prevent SSRF via wrapper
+    if !url.starts_with("http://") && !url.starts_with("https://") {
+        return (StatusCode::BAD_REQUEST, "Only http/https URLs are supported").into_response();
+    }
+
     let feed = match registry.fetch_feed(url).await {
         Ok(f) => f,
         Err(err) => {
@@ -143,6 +158,11 @@ async fn handle_resolve(
     };
 
     info!("Received resolve request for URL: {}", url);
+
+    // Reject non-http(s) URLs to prevent SSRF via wrapper
+    if !url.starts_with("http://") && !url.starts_with("https://") {
+        return (StatusCode::BAD_REQUEST, "Only http/https URLs are supported").into_response();
+    }
 
     match registry.resolve_stream(url).await {
         Ok(stream_url) => {

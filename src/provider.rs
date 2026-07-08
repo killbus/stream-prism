@@ -6,6 +6,7 @@ use serde_json::Value;
 use std::fs;
 use std::path::Path;
 use std::str::FromStr;
+use std::time::Duration;
 use tracing::{info, error};
 
 pub struct ProviderRegistry {
@@ -15,9 +16,16 @@ pub struct ProviderRegistry {
 
 impl ProviderRegistry {
     pub fn new() -> Self {
+        #[allow(clippy::expect_used)]
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(60))
+            .connect_timeout(Duration::from_secs(10))
+            .pool_max_idle_per_host(10)
+            .build()
+            .expect("reqwest Client::builder should succeed");
         Self {
             providers: Vec::new(),
-            client: reqwest::Client::new(),
+            client,
         }
     }
 
