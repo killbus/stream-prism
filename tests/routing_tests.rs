@@ -107,18 +107,18 @@ async fn test_provider_not_found() {
 fn test_youtube_payload_construction() {
     let mut registry = ProviderRegistry::new();
     registry.load_from_dir("./providers").unwrap();
-    
+
     let target_url = "https://www.youtube.com/watch?v=dngiI-xU5Z8";
     let provider = registry.find_provider(target_url).expect("Should find youtube provider");
-    
+
     // Check fetch_feed payload construction
     let mut fetch_payload = provider.actions.fetch_feed.payload.clone();
     ProviderRegistry::interpolate_value(&mut fetch_payload, target_url);
-    
+
     let args = fetch_payload.get("args")
         .and_then(|v| v.as_array())
         .expect("payload should have args array");
-        
+
     let args_strs: Vec<&str> = args.iter().map(|v| v.as_str().unwrap()).collect();
     assert_eq!(args_strs, vec![
         "--cookies",
@@ -127,15 +127,15 @@ fn test_youtube_payload_construction() {
         "--dump-single-json",
         "https://www.youtube.com/watch?v=dngiI-xU5Z8"
     ]);
-    
+
     // Check resolve_stream payload construction
     let mut resolve_payload = provider.actions.resolve_stream.payload.clone();
     ProviderRegistry::interpolate_value(&mut resolve_payload, target_url);
-    
+
     let resolve_args = resolve_payload.get("args")
         .and_then(|v| v.as_array())
         .expect("payload should have args array");
-        
+
     let resolve_args_strs: Vec<&str> = resolve_args.iter().map(|v| v.as_str().unwrap()).collect();
     assert_eq!(resolve_args_strs, vec![
         "--cookies",
@@ -145,5 +145,79 @@ fn test_youtube_payload_construction() {
         "best[ext=mp4]/best",
         "https://www.youtube.com/watch?v=dngiI-xU5Z8"
     ]);
+}
+
+#[tokio::test]
+async fn test_m3u_missing_url_parameter() {
+    let app = setup_test_app();
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/feed/m3u")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn test_health_endpoint() {
+    let app = setup_test_app();
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/health")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn test_ssrf_rejection_non_http_url() {
+    let app = setup_test_app();
+
+    // file:// URL should be rejected with 400
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/resolve?url=file:///etc/passwd")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn test_ssrf_rejection_non_http_url_m3u() {
+    let app = setup_test_app();
+
+    // ftp:// URL should be rejected with 400
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/feed/m3u?url=ftp://malicious.com")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
 

@@ -229,4 +229,74 @@ response_mapping:
         let stream_url = map_stream(raw_wrapper_response, &manifest).unwrap();
         assert_eq!(stream_url, "https://manifest.googlevideo.com/api/expire/...");
     }
+
+    #[test]
+    fn test_map_feed_missing_id_returns_error() {
+        let manifest = get_mock_manifest();
+        // Missing 'id' field in feed — should return Err
+        let raw = json!({
+            "exit_code": 0,
+            "stdout": serde_json::to_string(&json!({
+                "title": "No ID Channel",
+                "entries": []
+            })).unwrap(),
+            "stderr": ""
+        });
+        let result = map_feed(raw, &manifest, "https://example.com/no-id");
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("id"));
+    }
+
+    #[test]
+    fn test_map_feed_missing_entries_is_ok_but_empty() {
+        // entries_path resolves to non-array or missing — should log warning but return Ok with no items
+        let manifest = get_mock_manifest();
+        let raw = json!({
+            "exit_code": 0,
+            "stdout": serde_json::to_string(&json!({
+                "id": "empty_channel",
+                "title": "Empty Channel",
+                "description": "No videos",
+                "uploader": "Someone",
+                "webpage_url": "https://example.com/empty",
+                "thumbnails": [{"url": "https://example.com/cover.jpg"}]
+            })).unwrap(),
+            "stderr": ""
+        });
+        // entries_path "$.entries" does not exist in the JSON — should log warning but return Ok with 0 items
+        let feed = map_feed(raw, &manifest, "https://example.com/empty").unwrap();
+        assert_eq!(feed.id, "empty_channel");
+        assert_eq!(feed.items.len(), 0);
+    }
+
+    #[test]
+    fn test_map_stream_non_standard_structure_returns_error() {
+        // map_stream receives a non-string, non-$.url structure — should return Err
+        let manifest = get_mock_manifest();
+        let raw = json!({
+            "exit_code": 0,
+            "stdout": serde_json::to_string(&json!({
+                "not_url": "some_value"
+            })).unwrap(),
+            "stderr": ""
+        });
+        let result = map_stream(raw, &manifest);
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("Could not extract stream URL"));
+    }
+
+    #[test]
+    fn test_map_stream_via_entries_url() {
+        // map_stream via $.entries[0].url fallback
+        let manifest = get_mock_manifest();
+        let raw = json!({
+            "exit_code": 0,
+            "stdout": serde_json::to_string(&json!({
+                "entries": [{"url": "https://example.com/stream.mp4"}]
+            })).unwrap(),
+            "stderr": ""
+        });
+        let stream_url = map_stream(raw, &manifest).unwrap();
+        assert_eq!(stream_url, "https://example.com/stream.mp4");
+    }
 }

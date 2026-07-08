@@ -29,6 +29,7 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy -- -D warnings
       - run: cargo test
+      - uses: actions-rust-lang/audit@v1
 
   docker:
     runs-on: ubuntu-latest
