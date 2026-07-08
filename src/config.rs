@@ -3,6 +3,7 @@ use std::collections::HashMap;
 
 #[allow(dead_code)]
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ProviderManifest {
     pub id: String,
     pub version: String,

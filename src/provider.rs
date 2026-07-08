@@ -1,4 +1,5 @@
 use crate::config::ProviderManifest;
+use crate::error::ProviderError;
 use crate::mapper;
 use crate::model::MediaFeed;
 use regex::Regex;
@@ -104,18 +105,41 @@ impl ProviderRegistry {
         let provider = self.find_provider(url)
             .ok_or_else(|| format!("No provider found matching URL: {}", url))?;
 
-        let mut payload = provider.actions.fetch_feed.payload.clone();
+        let raw_json = self.invoke_action(&provider.actions.fetch_feed, &provider.endpoint, url, "fetch_feed").await?;
+        let feed = mapper::map_feed(raw_json, provider, url)
+            .map_err(|e| Box::new(ProviderError::Mapping(e)) as Box<dyn std::error::Error>)?;
+        Ok(feed)
+    }
+
+    pub async fn resolve_stream(&self, url: &str) -> Result<String, Box<dyn std::error::Error>> {
+        let provider = self.find_provider(url)
+            .ok_or_else(|| format!("No provider found matching URL: {}", url))?;
+
+        let raw_json = self.invoke_action(&provider.actions.resolve_stream, &provider.endpoint, url, "resolve_stream").await?;
+        let stream_url = mapper::map_stream(raw_json, provider)
+            .map_err(|e| Box::new(ProviderError::Mapping(e)) as Box<dyn std::error::Error>)?;
+        Ok(stream_url)
+    }
+
+    async fn invoke_action(
+        &self,
+        action: &crate::config::ActionConfig,
+        endpoint: &str,
+        url: &str,
+        action_name: &str,
+    ) -> Result<Value, ProviderError> {
+        let mut payload = action.payload.clone();
         Self::interpolate_value(&mut payload, url);
 
-        let action_url = format!("{}{}", provider.endpoint, provider.actions.fetch_feed.path);
-        info!("Sending fetch_feed request to provider: {} at {}", provider.id, action_url);
+        let action_url = format!("{}{}", endpoint, action.path);
+        info!("Sending {} request to provider at {}", action_name, action_url);
 
-        let mut req = self.client.request(
-            reqwest::Method::from_str(&provider.actions.fetch_feed.method)?,
-            &action_url
-        );
+        let method = reqwest::Method::from_str(&action.method)
+            .map_err(|_| ProviderError::InvalidMethod(action.method.clone()))?;
 
-        if let Some(ref headers) = provider.actions.fetch_feed.headers {
+        let mut req = self.client.request(method, &action_url);
+
+        if let Some(ref headers) = action.headers {
             for (k, v) in headers {
                 req = req.header(k, v);
             }
@@ -126,45 +150,10 @@ impl ProviderRegistry {
             let status = res.status();
             let body = res.text().await.unwrap_or_default();
             error!("Provider returned error status: {}. Body: {}", status, body);
-            return Err(format!("ProviderError: HTTP {}", status).into());
+            return Err(ProviderError::Status(status.as_u16(), body));
         }
 
         let raw_json: Value = res.json().await?;
-        let feed = mapper::map_feed(raw_json, provider, url)?;
-        Ok(feed)
-    }
-
-    pub async fn resolve_stream(&self, url: &str) -> Result<String, Box<dyn std::error::Error>> {
-        let provider = self.find_provider(url)
-            .ok_or_else(|| format!("No provider found matching URL: {}", url))?;
-
-        let mut payload = provider.actions.resolve_stream.payload.clone();
-        Self::interpolate_value(&mut payload, url);
-
-        let action_url = format!("{}{}", provider.endpoint, provider.actions.resolve_stream.path);
-        info!("Sending resolve_stream request to provider: {} at {}", provider.id, action_url);
-
-        let mut req = self.client.request(
-            reqwest::Method::from_str(&provider.actions.resolve_stream.method)?,
-            &action_url
-        );
-
-        if let Some(ref headers) = provider.actions.resolve_stream.headers {
-            for (k, v) in headers {
-                req = req.header(k, v);
-            }
-        }
-
-        let res = req.json(&payload).send().await?;
-        if !res.status().is_success() {
-            let status = res.status();
-            let body = res.text().await.unwrap_or_default();
-            error!("Provider returned error status during resolve_stream: {}. Body: {}", status, body);
-            return Err(format!("ProviderError: HTTP {}", status).into());
-        }
-
-        let raw_json: Value = res.json().await?;
-        let stream_url = mapper::map_stream(raw_json, provider)?;
-        Ok(stream_url)
+        Ok(raw_json)
     }
 }
