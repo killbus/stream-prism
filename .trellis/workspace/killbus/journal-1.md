@@ -26,3 +26,24 @@ Implemented Resin-like stateless /resolve/{scheme}/{host}/{path...} playback URL
 ### Status
 
 [OK] **Completed**
+
+
+## Session 2: Harden GitHub workflows
+
+**Date**: 2026-08-16
+**Task**: Harden GitHub workflows
+**Branch**: `main`
+
+### Summary
+
+Compared Pumpkin, ytdlp-http-wrapper, and cookiecloud-sync workflows; pinned CI to Rust 1.96, enabled full Clippy, scoped release write permissions, excluded rust-toolchain.toml from Docker context, formatted the existing Rust baseline, verified Rust/Docker/health checks, and confirmed GitHub CI and Docker runs succeeded.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `01f4b93` | (see git log) |
+
+### Status
+
+[OK] **Completed**
