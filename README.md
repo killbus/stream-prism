@@ -116,12 +116,26 @@ http://localhost:8080/feed/rss?url=https://www.youtube.com/watch?v=dQw4w9WgXcQ
 http://localhost:8080/feed/m3u?url=https://www.youtube.com/@GoogleDeepMind
 ```
 
+#### Stateless `.strm` Playback (Jellyfin / Emby / Kodi)
+
+Put one Resin-like playback URL in each `.strm` file. The target protocol,
+host, escaped path, and raw query are carried directly in the URL; StreamPrism
+stores no URL mapping or session state.
+
+```text
+http://localhost:8080/resolve/https/www.youtube.com/watch?v=dQw4w9WgXcQ
+```
+
+The older `/resolve?url=<percent-encoded-url>` form remains supported. These
+unauthenticated endpoints are intended for private LAN/VPN deployments or for
+access behind a protected reverse proxy, not for anonymous public exposure.
+
 ## Roadmap
 
 The following features are planned but not yet implemented (as of v0.1.0):
 
 - **WebDAV Virtual Filesystem (VFS)**: Mount virtual directories of `.strm` stream files, `.nfo` metadata sheets, and poster images into Jellyfin/Emby/Kodi (see [SPECS §6](SPECS.md#6-webdav-virtual-filesystem-vfs) for the design).
-- **Proxy Streaming Mode**: Server-side proxying instead of HTTP 302 redirect, for providers requiring custom headers or CORS handling (see [SPECS §5.2](SPECS.md#52-bilibili-proxying)).
+- **Proxy Streaming Mode**: Server-side proxying instead of a temporary redirect, for providers requiring custom headers or CORS handling (see [SPECS §5.2](SPECS.md#52-bilibili-proxying)).
 - **Built-in Response Cache**: In-memory TTL cache + ETag/304 support to reduce redundant provider calls (future direction beyond v0.1.0 scope).
 
 ### Known Limitations

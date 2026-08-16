@@ -1,5 +1,7 @@
-use stream_prism::provider::ProviderRegistry;
+#![allow(clippy::unwrap_used)]
+
 use std::env;
+use stream_prism::provider::ProviderRegistry;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -35,7 +37,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("Priority: {}", provider.priority);
         println!("URL Patterns: {:?}", provider.capabilities.url_patterns);
     } else {
-        eprintln!("Error: No provider registered in '{}' matches target URL: {}", providers_dir, target_url);
+        eprintln!(
+            "Error: No provider registered in '{}' matches target URL: {}",
+            providers_dir, target_url
+        );
         std::process::exit(1);
     }
 
@@ -49,7 +54,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("Feed Cover: {:?}", feed.cover_url);
             println!("Total Episodes/Items: {}", feed.items.len());
             if let Some(first) = feed.items.first() {
-                println!("First Episode: {} (ID: {}, Duration: {:?}s)", first.title, first.id, first.duration);
+                println!(
+                    "First Episode: {} (ID: {}, Duration: {:?}s)",
+                    first.title, first.id, first.duration
+                );
             }
         }
         Err(err) => {
@@ -58,11 +66,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(provider) = registry.find_provider(target_url) {
                 let mut payload = provider.actions.fetch_feed.payload.clone();
                 ProviderRegistry::interpolate_value(&mut payload, target_url);
-                let action_url = format!("{}{}", provider.endpoint, provider.actions.fetch_feed.path);
+                let action_url =
+                    format!("{}{}", provider.endpoint, provider.actions.fetch_feed.path);
                 let client = reqwest::Client::new();
                 if let Ok(res) = client.post(&action_url).json(&payload).send().await {
                     if let Ok(val) = res.json::<serde_json::Value>().await {
-                        println!("\n[DEBUG] Raw Backend Response:\n{}", serde_json::to_string_pretty(&val).unwrap());
+                        println!(
+                            "\n[DEBUG] Raw Backend Response:\n{}",
+                            serde_json::to_string_pretty(&val).unwrap()
+                        );
                     }
                 }
             }
@@ -74,16 +86,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Ok(stream_url) => {
             println!("Successfully resolved direct stream link!");
             println!("Direct Link: {}", stream_url);
-            
+
             // Let's print the raw JSON response for debugging
             if let Some(provider) = registry.find_provider(target_url) {
                 let mut payload = provider.actions.resolve_stream.payload.clone();
                 ProviderRegistry::interpolate_value(&mut payload, target_url);
-                let action_url = format!("{}{}", provider.endpoint, provider.actions.resolve_stream.path);
+                let action_url = format!(
+                    "{}{}",
+                    provider.endpoint, provider.actions.resolve_stream.path
+                );
                 let client = reqwest::Client::new();
                 if let Ok(res) = client.post(&action_url).json(&payload).send().await {
                     if let Ok(val) = res.json::<serde_json::Value>().await {
-                        println!("\n[DEBUG] Raw resolve_stream Response:\n{}", serde_json::to_string_pretty(&val).unwrap());
+                        println!(
+                            "\n[DEBUG] Raw resolve_stream Response:\n{}",
+                            serde_json::to_string_pretty(&val).unwrap()
+                        );
                     }
                 }
             }
@@ -93,11 +111,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(provider) = registry.find_provider(target_url) {
                 let mut payload = provider.actions.resolve_stream.payload.clone();
                 ProviderRegistry::interpolate_value(&mut payload, target_url);
-                let action_url = format!("{}{}", provider.endpoint, provider.actions.resolve_stream.path);
+                let action_url = format!(
+                    "{}{}",
+                    provider.endpoint, provider.actions.resolve_stream.path
+                );
                 let client = reqwest::Client::new();
                 if let Ok(res) = client.post(&action_url).json(&payload).send().await {
                     if let Ok(val) = res.json::<serde_json::Value>().await {
-                        println!("\n[DEBUG] Raw resolve_stream Error Response:\n{}", serde_json::to_string_pretty(&val).unwrap());
+                        println!(
+                            "\n[DEBUG] Raw resolve_stream Error Response:\n{}",
+                            serde_json::to_string_pretty(&val).unwrap()
+                        );
                     }
                 }
             }

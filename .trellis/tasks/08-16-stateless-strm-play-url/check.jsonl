@@ -1,0 +1,2 @@
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Quality check must verify formatting, clippy, tests, and the minimal-diff constraint."}
+{"file":".trellis/spec/backend/error-handling.md","reason":"Review malformed URI and Provider failure behavior against backend error conventions."}

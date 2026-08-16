@@ -18,7 +18,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Initialize the provider registry and load config manifests
     let mut registry = ProviderRegistry::new();
-    let providers_dir = std::env::var("PROVIDERS_DIR").unwrap_or_else(|_| "./providers".to_string());
+    let providers_dir =
+        std::env::var("PROVIDERS_DIR").unwrap_or_else(|_| "./providers".to_string());
     registry.load_from_dir(&providers_dir)?;
 
     let shared_registry = Arc::new(registry);
@@ -39,6 +40,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+#[allow(clippy::expect_used)]
 async fn shutdown_signal() {
     let ctrl_c = async {
         tokio::signal::ctrl_c()

@@ -8,11 +8,19 @@ use std::fs;
 use std::path::Path;
 use std::str::FromStr;
 use std::time::Duration;
-use tracing::{info, error};
+use tracing::{error, info};
+
+const MAX_STDERR_LINE_CHARS: usize = 512;
 
 pub struct ProviderRegistry {
     providers: Vec<(ProviderManifest, Vec<Regex>)>,
     client: reqwest::Client,
+}
+
+impl Default for ProviderRegistry {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl ProviderRegistry {
@@ -30,7 +38,10 @@ impl ProviderRegistry {
         }
     }
 
-    pub fn load_from_dir<P: AsRef<Path>>(&mut self, dir: P) -> Result<(), Box<dyn std::error::Error>> {
+    pub fn load_from_dir<P: AsRef<Path>>(
+        &mut self,
+        dir: P,
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let dir = dir.as_ref();
         if !dir.exists() {
             fs::create_dir_all(dir)?;
@@ -41,7 +52,10 @@ impl ProviderRegistry {
         for entry in fs::read_dir(dir)? {
             let entry = entry?;
             let path = entry.path();
-            if path.is_file() && (path.extension() == Some(std::ffi::OsStr::new("yaml")) || path.extension() == Some(std::ffi::OsStr::new("yml"))) {
+            if path.is_file()
+                && (path.extension() == Some(std::ffi::OsStr::new("yaml"))
+                    || path.extension() == Some(std::ffi::OsStr::new("yml")))
+            {
                 let file = fs::File::open(&path)?;
                 match serde_yaml::from_reader::<_, ProviderManifest>(file) {
                     Ok(manifest) => {
@@ -50,12 +64,18 @@ impl ProviderRegistry {
                             match Regex::new(pattern) {
                                 Ok(re) => regexes.push(re),
                                 Err(err) => {
-                                    error!("Failed to compile regex '{}' in manifest '{}': {}", pattern, manifest.id, err);
+                                    error!(
+                                        "Failed to compile regex '{}' in manifest '{}': {}",
+                                        pattern, manifest.id, err
+                                    );
                                     return Err(err.into());
                                 }
                             }
                         }
-                        info!("Loaded provider manifest: {} (version {})", manifest.id, manifest.version);
+                        info!(
+                            "Loaded provider manifest: {} (version {})",
+                            manifest.id, manifest.version
+                        );
                         self.providers.push((manifest, regexes));
                     }
                     Err(err) => {
@@ -65,7 +85,8 @@ impl ProviderRegistry {
                 }
             }
         }
-        self.providers.sort_by(|a, b| b.0.priority.cmp(&a.0.priority));
+        self.providers
+            .sort_by_key(|provider| std::cmp::Reverse(provider.0.priority));
         Ok(())
     }
 
@@ -101,23 +122,37 @@ impl ProviderRegistry {
         }
     }
 
-    pub async fn fetch_feed(&self, url: &str) -> Result<MediaFeed, Box<dyn std::error::Error>> {
-        let provider = self.find_provider(url)
-            .ok_or_else(|| format!("No provider found matching URL: {}", url))?;
+    pub async fn fetch_feed(&self, url: &str) -> Result<MediaFeed, ProviderError> {
+        let provider = self
+            .find_provider(url)
+            .ok_or_else(|| ProviderError::NotFound(format!("No provider found for {}", url)))?;
 
-        let raw_json = self.invoke_action(&provider.actions.fetch_feed, &provider.endpoint, url, "fetch_feed").await?;
-        let feed = mapper::map_feed(raw_json, provider, url)
-            .map_err(|e| Box::new(ProviderError::Mapping(e)) as Box<dyn std::error::Error>)?;
+        let raw_json = self
+            .invoke_action(
+                &provider.actions.fetch_feed,
+                &provider.endpoint,
+                url,
+                "fetch_feed",
+            )
+            .await?;
+        let feed = mapper::map_feed(raw_json, provider, url).map_err(ProviderError::Mapping)?;
         Ok(feed)
     }
 
-    pub async fn resolve_stream(&self, url: &str) -> Result<String, Box<dyn std::error::Error>> {
-        let provider = self.find_provider(url)
-            .ok_or_else(|| format!("No provider found matching URL: {}", url))?;
+    pub async fn resolve_stream(&self, url: &str) -> Result<String, ProviderError> {
+        let provider = self
+            .find_provider(url)
+            .ok_or_else(|| ProviderError::NotFound(format!("No provider found for {}", url)))?;
 
-        let raw_json = self.invoke_action(&provider.actions.resolve_stream, &provider.endpoint, url, "resolve_stream").await?;
-        let stream_url = mapper::map_stream(raw_json, provider)
-            .map_err(|e| Box::new(ProviderError::Mapping(e)) as Box<dyn std::error::Error>)?;
+        let raw_json = self
+            .invoke_action(
+                &provider.actions.resolve_stream,
+                &provider.endpoint,
+                url,
+                "resolve_stream",
+            )
+            .await?;
+        let stream_url = mapper::map_stream(raw_json, provider).map_err(ProviderError::Mapping)?;
         Ok(stream_url)
     }
 
@@ -132,7 +167,10 @@ impl ProviderRegistry {
         Self::interpolate_value(&mut payload, url);
 
         let action_url = format!("{}{}", endpoint, action.path);
-        info!("Sending {} request to provider at {}", action_name, action_url);
+        info!(
+            "Sending {} request to provider at {}",
+            action_name, action_url
+        );
 
         let method = reqwest::Method::from_str(&action.method)
             .map_err(|_| ProviderError::InvalidMethod(action.method.clone()))?;
@@ -154,6 +192,66 @@ impl ProviderRegistry {
         }
 
         let raw_json: Value = res.json().await?;
-        Ok(raw_json)
+        validate_response(raw_json)
+    }
+}
+
+fn validate_response(raw_json: Value) -> Result<Value, ProviderError> {
+    let Some(exit_code) = raw_json.get("exit_code").and_then(Value::as_i64) else {
+        return Ok(raw_json);
+    };
+    if exit_code == 0 {
+        return Ok(raw_json);
+    }
+
+    let stderr: String = raw_json
+        .get("stderr")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .chars()
+        .take(MAX_STDERR_LINE_CHARS)
+        .collect();
+    error!(exit_code, stderr = %stderr, "Provider execution failed");
+    Err(ProviderError::Execution { exit_code, stderr })
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn rejects_nonzero_provider_exit_and_bounds_first_stderr_line() {
+        let long_line = format!("  {}  \nignored", "x".repeat(MAX_STDERR_LINE_CHARS + 20));
+        let error = validate_response(json!({
+            "exit_code": 1,
+            "stdout": "https://cdn.example/video.mp4",
+            "stderr": long_line,
+        }))
+        .unwrap_err();
+
+        match error {
+            ProviderError::Execution { exit_code, stderr } => {
+                assert_eq!(exit_code, 1);
+                assert_eq!(stderr, "x".repeat(MAX_STDERR_LINE_CHARS));
+            }
+            other => panic!("unexpected error: {other}"),
+        }
+    }
+
+    #[test]
+    fn accepts_zero_and_missing_provider_exit_codes() {
+        let successful = json!({ "exit_code": 0, "stdout": "ok" });
+        let compatible = json!({ "stdout": "ok" });
+        let non_numeric = json!({ "exit_code": "1", "stdout": "ok" });
+
+        assert_eq!(validate_response(successful.clone()).unwrap(), successful);
+        assert_eq!(validate_response(compatible.clone()).unwrap(), compatible);
+        assert_eq!(validate_response(non_numeric.clone()).unwrap(), non_numeric);
     }
 }

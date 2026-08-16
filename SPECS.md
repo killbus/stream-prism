@@ -181,8 +181,24 @@ Client Request (e.g. /feed/rss?url=https://youtube.com/...)
 
 ## 5. Playback & Streaming Redirection
 
-### 5.1 YouTube (302 Redirect)
-When a client requests `/resolve?url=https://youtube.com/watch?v=...`, Core executes the provider's `resolve_stream` action. It parses the resulting stream URL from the response and redirects the client player with an `HTTP 302 Found`.
+### 5.1 Stateless playback URL (temporary redirect)
+
+The canonical `.strm` form carries the original target URL directly in the
+request path:
+
+```text
+/resolve/https/www.youtube.com/watch?v=abc123&list=xyz
+```
+
+Core treats the first two segments as the target protocol and host, preserves
+the escaped remaining path and raw query, then executes the matched provider's
+`resolve_stream` action. The resulting media URL is returned with a temporary
+redirect (currently HTTP 307) and `Cache-Control: no-store, private`.
+
+The legacy `/resolve?url=<percent-encoded-url>` form remains supported. Neither
+form creates a token, URL mapping, session, or persistent state. Because the
+endpoint has no application-level authentication, it is intended for private
+LAN/VPN deployments or access behind a protected reverse proxy.
 
 ### 5.2 Bilibili (Proxying) — [PLANNED]
 

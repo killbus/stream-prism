@@ -1,5 +1,6 @@
 # syntax=docker/dockerfile:1
 FROM rust:1.96-alpine AS chef
+RUN apk add --no-cache openssl-dev openssl-libs-static pkgconf
 RUN cargo install cargo-chef --version 0.1.77 --locked
 
 FROM chef AS planner
