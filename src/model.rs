@@ -16,8 +16,8 @@ pub struct MediaItem {
     pub id: String,
     pub title: String,
     pub description: Option<String>,
-    pub pub_date: u64,             // UNIX timestamp (seconds)
-    pub duration: Option<u32>,     // Duration (seconds)
+    pub pub_date: u64,         // UNIX timestamp (seconds)
+    pub duration: Option<u32>, // Duration (seconds)
     pub original_url: String,
     pub thumbnail_url: Option<String>,
 }

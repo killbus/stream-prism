@@ -1,5 +1,5 @@
-pub mod rss;
 pub mod m3u;
+pub mod rss;
 
 use crate::model::MediaFeed;
 

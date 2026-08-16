@@ -10,7 +10,11 @@ impl Formatter for RssFormatter {
         channel
             .title(feed.title.clone())
             .link(feed.link.clone())
-            .description(feed.description.clone().unwrap_or_else(|| format!("Dynamic Podcast feed for {}", feed.title)));
+            .description(
+                feed.description
+                    .clone()
+                    .unwrap_or_else(|| format!("Dynamic Podcast feed for {}", feed.title)),
+            );
 
         if let Some(ref cover) = feed.cover_url {
             let mut image = rss::Image::default();

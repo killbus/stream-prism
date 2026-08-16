@@ -13,7 +13,10 @@ impl Formatter for M3uFormatter {
             let duration = item.duration.unwrap_or(0);
             let title = &item.title;
 
-            output.push_str(&format!("#EXTINF:{}:{}\n{}\n", duration, title, resolve_url));
+            output.push_str(&format!(
+                "#EXTINF:{}:{}\n{}\n",
+                duration, title, resolve_url
+            ));
         }
 
         Ok(output)

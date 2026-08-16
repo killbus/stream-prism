@@ -8,3 +8,4 @@ providers/
 README.md
 SPECS.md
 Dockerfile
+rust-toolchain.toml

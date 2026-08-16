@@ -5,21 +5,33 @@ use serde_json_path::JsonPath;
 use std::str::FromStr;
 use tracing::error;
 
-pub fn map_feed(raw_json: Value, provider: &ProviderManifest, target_url: &str) -> Result<MediaFeed, String> {
+pub fn map_feed(
+    raw_json: Value,
+    provider: &ProviderManifest,
+    target_url: &str,
+) -> Result<MediaFeed, String> {
     let unpacked_json = unpack_response(provider, raw_json);
 
     let feed_mapping = &provider.response_mapping.feed;
-    
-    let id = query_string(&unpacked_json, &feed_mapping.id)
-        .ok_or_else(|| format!("MappingError: Failed to resolve feed 'id' using path '{}'", feed_mapping.id))?;
-    
-    let title = query_string(&unpacked_json, &feed_mapping.title)
-        .ok_or_else(|| format!("MappingError: Failed to resolve feed 'title' using path '{}'", feed_mapping.title))?;
-    
+
+    let id = query_string(&unpacked_json, &feed_mapping.id).ok_or_else(|| {
+        format!(
+            "MappingError: Failed to resolve feed 'id' using path '{}'",
+            feed_mapping.id
+        )
+    })?;
+
+    let title = query_string(&unpacked_json, &feed_mapping.title).ok_or_else(|| {
+        format!(
+            "MappingError: Failed to resolve feed 'title' using path '{}'",
+            feed_mapping.title
+        )
+    })?;
+
     let description = query_string(&unpacked_json, &feed_mapping.description);
     let author = query_string(&unpacked_json, &feed_mapping.author);
-    let link = query_string(&unpacked_json, &feed_mapping.link)
-        .unwrap_or_else(|| target_url.to_string());
+    let link =
+        query_string(&unpacked_json, &feed_mapping.link).unwrap_or_else(|| target_url.to_string());
     let cover_url = query_string(&unpacked_json, &feed_mapping.cover_url);
 
     let mut items = Vec::new();
@@ -48,7 +60,10 @@ pub fn map_feed(raw_json: Value, provider: &ProviderManifest, target_url: &str) 
             }
         }
     } else {
-        error!("MappingWarning: No items found or items_path '{}' resolved to non-array", feed_mapping.items_path);
+        error!(
+            "MappingWarning: No items found or items_path '{}' resolved to non-array",
+            feed_mapping.items_path
+        );
     }
 
     Ok(MediaFeed {
@@ -73,7 +88,10 @@ pub fn map_stream(raw_json: Value, provider: &ProviderManifest) -> Result<String
             } else if let Some(stream_url) = query_string(&other, "$.entries[0].url") {
                 Ok(stream_url)
             } else {
-                Err(format!("MappingError: Could not extract stream URL from JSON structure: {:?}", other))
+                Err(format!(
+                    "MappingError: Could not extract stream URL from JSON structure: {:?}",
+                    other
+                ))
             }
         }
     }
@@ -200,7 +218,12 @@ response_mapping:
             "stderr": ""
         });
 
-        let feed = map_feed(raw_wrapper_response, &manifest, "https://youtube.com/my_channel").unwrap();
+        let feed = map_feed(
+            raw_wrapper_response,
+            &manifest,
+            "https://youtube.com/my_channel",
+        )
+        .unwrap();
 
         assert_eq!(feed.id, "my_channel");
         assert_eq!(feed.title, "My Great Channel");
@@ -214,7 +237,10 @@ response_mapping:
         assert_eq!(item.pub_date, 1700000000);
         assert_eq!(item.duration, Some(360));
         assert_eq!(item.original_url, "https://youtube.com/watch?v=video_abc");
-        assert_eq!(item.thumbnail_url, Some("https://youtube.com/video_abc.jpg".to_string()));
+        assert_eq!(
+            item.thumbnail_url,
+            Some("https://youtube.com/video_abc.jpg".to_string())
+        );
     }
 
     #[test]
@@ -227,7 +253,10 @@ response_mapping:
         });
 
         let stream_url = map_stream(raw_wrapper_response, &manifest).unwrap();
-        assert_eq!(stream_url, "https://manifest.googlevideo.com/api/expire/...");
+        assert_eq!(
+            stream_url,
+            "https://manifest.googlevideo.com/api/expire/..."
+        );
     }
 
     #[test]
