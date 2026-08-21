@@ -1,0 +1,11 @@
+{
+  "url": "https://playback.example/library/asset.m3u8",
+  "media_type": "application/vnd.apple.mpegurl",
+  "expires_at": null,
+  "guarantees": {
+    "finite": true,
+    "random_access": true,
+    "reconnect": true,
+    "stable_lifetime": "unbounded"
+  }
+}

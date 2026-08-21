@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/killbus/stream-prism/schemas/v2/present-rpc-handshake.schema.json",
+  "title": "Present RPC v2 handshake response",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "protocol",
+    "port",
+    "schema_fingerprint",
+    "implementation_id",
+    "implementation_revision",
+    "artifact_digest",
+    "conformance_record_digest"
+  ],
+  "properties": {
+    "protocol": { "const": "present-rpc/2" },
+    "port": { "const": "media.present/1" },
+    "schema_fingerprint": {
+      "$ref": "common.schema.json#/$defs/sha256Digest"
+    },
+    "implementation_id": {
+      "$ref": "common.schema.json#/$defs/trustedIdentifier"
+    },
+    "implementation_revision": {
+      "$ref": "common.schema.json#/$defs/implementationRevision"
+    },
+    "artifact_digest": {
+      "$ref": "common.schema.json#/$defs/sha256Digest"
+    },
+    "conformance_record_digest": {
+      "$ref": "common.schema.json#/$defs/sha256Digest"
+    }
+  }
+}

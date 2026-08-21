@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/killbus/stream-prism/schemas/v2/present-rpc-success.schema.json",
+  "title": "Present RPC v2 execution success",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["protocol", "presentation"],
+  "properties": {
+    "protocol": { "const": "present-rpc/2" },
+    "presentation": {
+      "$ref": "common.schema.json#/$defs/presentation"
+    }
+  }
+}

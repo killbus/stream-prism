@@ -1,0 +1,6 @@
+{
+  "type": "urn:stream-prism:problem:upstream_failure",
+  "title": "Upstream failure",
+  "status": 502,
+  "code": "upstream_failure"
+}

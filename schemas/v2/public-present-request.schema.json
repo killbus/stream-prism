@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/killbus/stream-prism/schemas/v2/public-present-request.schema.json",
+  "title": "POST /v2/present request",
+  "type": "object",
+  "additionalProperties": false,
+  "maxProperties": 2,
+  "required": ["resource"],
+  "properties": {
+    "resource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["url"],
+      "properties": {
+        "url": {
+          "$ref": "common.schema.json#/$defs/httpUrl"
+        }
+      }
+    },
+    "preset": {
+      "$ref": "common.schema.json#/$defs/trustedIdentifier"
+    },
+    "requirements": {
+      "$ref": "common.schema.json#/$defs/requirements"
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "type": "urn:stream-prism:problem:requirements_unsatisfied",
+  "title": "Requirements unsatisfied",
+  "status": 422,
+  "code": "requirements_unsatisfied"
+}

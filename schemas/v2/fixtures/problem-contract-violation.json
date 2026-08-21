@@ -1,0 +1,6 @@
+{
+  "type": "urn:stream-prism:problem:implementation_contract_violation",
+  "title": "Implementation contract violation",
+  "status": 502,
+  "code": "implementation_contract_violation"
+}

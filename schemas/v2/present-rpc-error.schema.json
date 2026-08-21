@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/killbus/stream-prism/schemas/v2/present-rpc-error.schema.json",
+  "title": "Present RPC v2 execution error",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["protocol", "code"],
+  "properties": {
+    "protocol": { "const": "present-rpc/2" },
+    "code": {
+      "type": "string",
+      "enum": [
+        "invalid_request",
+        "unauthorized",
+        "forbidden",
+        "idempotency_conflict",
+        "requirements_unsatisfied",
+        "overloaded",
+        "internal_error",
+        "upstream_failure",
+        "unavailable",
+        "deadline_exceeded"
+      ]
+    }
+  }
+}

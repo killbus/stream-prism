@@ -1,0 +1,9 @@
+{
+  "protocol": "present-rpc/2",
+  "port": "media.present/1",
+  "schema_fingerprint": "sha256:4cd4aec93627442b5fabe3c255ce2e1f7cd9e4c48e9c28627b2e222da8e1e7e7",
+  "implementation_id": "presenter.example.hls",
+  "implementation_revision": "2.0.0+artifact1",
+  "artifact_digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+  "conformance_record_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+}

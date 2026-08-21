@@ -1,0 +1,5 @@
+{"file":".trellis/tasks/archive/2026-08/07-08-team-a-systematic-audit/core-capability-architecture-audit.md","reason":"Check that implementation removes closed-world concepts instead of renaming them and preserves transport-independent capability semantics."}
+{"file":".trellis/tasks/08-21-capability-architecture-release/research/chatroom-decisions.md","reason":"Check settled product, architecture, operations, and release decisions against the final diff."}
+{"file":".trellis/tasks/08-21-capability-architecture-release/research/planning-review.md","reason":"Check every start-blocking structural correction and seven-commit ownership rule."}
+{"file":".trellis/tasks/08-21-capability-architecture-release/research/legacy-contract-preservation.md","reason":"Check that valid URL/retry/secrecy/HLS facts survive while all v1 ontology and routes are removed."}
+{"file":".trellis/spec/guides/cross-layer-thinking-guide.md","reason":"Check ResourceRef-to-Delivery data flow, config/readiness propagation, selection, and public responses end to end."}

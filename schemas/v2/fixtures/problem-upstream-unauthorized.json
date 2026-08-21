@@ -1,0 +1,6 @@
+{
+  "type": "urn:stream-prism:problem:upstream_unauthorized",
+  "title": "Upstream authorization failed",
+  "status": 502,
+  "code": "upstream_unauthorized"
+}

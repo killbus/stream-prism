@@ -1,0 +1,6 @@
+{
+  "type": "urn:stream-prism:problem:deployment_not_ready",
+  "title": "Deployment not ready",
+  "status": 503,
+  "code": "deployment_not_ready"
+}

@@ -1,0 +1,30 @@
+{
+  "id": "capability-architecture-release",
+  "name": "capability-architecture-release",
+  "title": "Capability architecture v0.2.0 release",
+  "description": "Replace the closed ProviderManifest/OutputProfile pipeline with fixed Resolve/Present/Render typed ports, a governed capability implementation registry, an external presenter binding, and ship a verified GitHub v0.2.0 release.",
+  "status": "in_progress",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P1",
+  "creator": "killbus",
+  "assignee": "killbus",
+  "createdAt": "2026-08-21",
+  "completedAt": null,
+  "branch": null,
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "pre_c1_sha": "4a3efd017e94730e6f6221067c152b20860d9c62",
+    "logical_commit_boundaries": 7,
+    "release_candidate_prefix": "release-candidate/v0.2.0-"
+  }
+}

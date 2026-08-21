@@ -1,0 +1,249 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/killbus/stream-prism/schemas/v2/common.schema.json",
+  "title": "StreamPrism v2 common wire types",
+  "$defs": {
+    "sha256Digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "maxLength": 71
+    },
+    "trustedIdentifier": {
+      "type": "string",
+      "pattern": "^[a-z0-9](?:[a-z0-9._-]{0,126}[a-z0-9])?$",
+      "maxLength": 128
+    },
+    "opaqueIdentifier": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._:-]{0,126}[A-Za-z0-9])?$",
+      "maxLength": 128
+    },
+    "implementationRevision": {
+      "type": "string",
+      "pattern": "^[0-9A-Za-z](?:[0-9A-Za-z.+_-]{0,126}[0-9A-Za-z])?$",
+      "maxLength": 128
+    },
+    "httpUrl": {
+      "type": "string",
+      "format": "uri",
+      "pattern": "^https?://",
+      "maxLength": 8192
+    },
+    "allowedOrigin": {
+      "type": "string",
+      "format": "uri",
+      "pattern": "^(?:https://[^/?#]+|http://(?:localhost|127\\.0\\.0\\.1|\\[::1\\])(?::[0-9]{1,5})?)$",
+      "maxLength": 512
+    },
+    "mediaType": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+$",
+      "maxLength": 127
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "maxLength": 35
+    },
+    "untilLifetime": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["until"],
+      "properties": {
+        "until": { "$ref": "#/$defs/timestamp" }
+      }
+    },
+    "sourceStableLifetime": {
+      "oneOf": [
+        { "const": "unknown" },
+        { "const": "unbounded" },
+        { "$ref": "#/$defs/untilLifetime" }
+      ]
+    },
+    "presentationStableLifetime": {
+      "oneOf": [
+        { "const": "unbounded" },
+        { "$ref": "#/$defs/untilLifetime" }
+      ]
+    },
+    "requirementLevel": {
+      "type": "string",
+      "enum": ["any", "required"]
+    },
+    "requirements": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "accepted_media_types",
+        "finite",
+        "random_access",
+        "reconnect",
+        "minimum_lifetime_seconds"
+      ],
+      "properties": {
+        "accepted_media_types": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/mediaType" }
+        },
+        "finite": { "$ref": "#/$defs/requirementLevel" },
+        "random_access": { "$ref": "#/$defs/requirementLevel" },
+        "reconnect": { "$ref": "#/$defs/requirementLevel" },
+        "minimum_lifetime_seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 604800
+        }
+      }
+    },
+    "guarantees": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["finite", "random_access", "reconnect", "stable_lifetime"],
+      "properties": {
+        "finite": { "type": "boolean" },
+        "random_access": { "type": "boolean" },
+        "reconnect": { "type": "boolean" },
+        "stable_lifetime": { "$ref": "#/$defs/presentationStableLifetime" }
+      }
+    },
+    "presentation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["url", "media_type", "expires_at", "guarantees"],
+      "properties": {
+        "url": { "$ref": "#/$defs/httpUrl" },
+        "media_type": { "$ref": "#/$defs/mediaType" },
+        "expires_at": {
+          "oneOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/timestamp" }
+          ]
+        },
+        "guarantees": { "$ref": "#/$defs/guarantees" }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "expires_at": { "type": "null" },
+            "guarantees": {
+              "type": "object",
+              "required": ["stable_lifetime"],
+              "properties": {
+                "stable_lifetime": { "const": "unbounded" }
+              }
+            }
+          }
+        },
+        {
+          "properties": {
+            "expires_at": { "$ref": "#/$defs/timestamp" },
+            "guarantees": {
+              "type": "object",
+              "required": ["stable_lifetime"],
+              "properties": {
+                "stable_lifetime": { "$ref": "#/$defs/untilLifetime" }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "headers": {
+      "type": "object",
+      "maxProperties": 32,
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[!#$%&'*+.^_`|~0-9A-Za-z-]+$",
+        "maxLength": 128
+      },
+      "additionalProperties": {
+        "type": "string",
+        "maxLength": 8192
+      }
+    },
+    "stream": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["audio", "video"]
+        },
+        "codec": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      }
+    },
+    "sourceCapabilities": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "duration",
+        "random_access",
+        "reconnect",
+        "direct_delivery",
+        "stable_lifetime"
+      ],
+      "properties": {
+        "duration": {
+          "type": "string",
+          "enum": ["unknown", "finite", "open"]
+        },
+        "random_access": {
+          "type": "string",
+          "enum": ["unknown", "supported", "unsupported"]
+        },
+        "reconnect": {
+          "type": "string",
+          "enum": ["unknown", "supported", "unsupported"]
+        },
+        "direct_delivery": {
+          "type": "string",
+          "enum": ["unknown", "supported", "unsupported"]
+        },
+        "stable_lifetime": { "$ref": "#/$defs/sourceStableLifetime" }
+      }
+    },
+    "materializedSource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["url", "headers", "source_origin", "allowed_recipient"],
+      "properties": {
+        "url": { "$ref": "#/$defs/httpUrl" },
+        "headers": { "$ref": "#/$defs/headers" },
+        "source_origin": { "$ref": "#/$defs/allowedOrigin" },
+        "allowed_recipient": { "$ref": "#/$defs/allowedOrigin" }
+      }
+    },
+    "rpcRepresentation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "source",
+        "streams",
+        "capabilities",
+        "evidence_digest"
+      ],
+      "properties": {
+        "id": { "$ref": "#/$defs/opaqueIdentifier" },
+        "source": { "$ref": "#/$defs/materializedSource" },
+        "media_type": { "$ref": "#/$defs/mediaType" },
+        "streams": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": { "$ref": "#/$defs/stream" }
+        },
+        "capabilities": { "$ref": "#/$defs/sourceCapabilities" },
+        "evidence_digest": { "$ref": "#/$defs/sha256Digest" }
+      }
+    }
+  }
+}

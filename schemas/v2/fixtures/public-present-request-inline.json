@@ -1,0 +1,14 @@
+{
+  "resource": {
+    "url": "https://www.youtube.com/watch?v=example"
+  },
+  "requirements": {
+    "accepted_media_types": [
+      "application/vnd.apple.mpegurl"
+    ],
+    "finite": "required",
+    "random_access": "required",
+    "reconnect": "required",
+    "minimum_lifetime_seconds": 3600
+  }
+}

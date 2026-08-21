@@ -1,0 +1,6 @@
+{
+  "resource": {
+    "url": "https://www.youtube.com/watch?v=example"
+  },
+  "preset": "media-server"
+}

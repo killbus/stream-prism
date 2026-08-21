@@ -1,0 +1,28 @@
+{
+  "manifest_version": "1",
+  "contract": "present-rpc/2",
+  "canonicalization": "RFC 8785",
+  "schema_fingerprint": "sha256:4cd4aec93627442b5fabe3c255ce2e1f7cd9e4c48e9c28627b2e222da8e1e7e7",
+  "documents": [
+    {
+      "id": "https://github.com/killbus/stream-prism/schemas/v2/common.schema.json",
+      "path": "common.schema.json",
+      "artifact_digest": "sha256:f38171cdd9b1f28085fe916f190d681c1cfcb3f2c35989eb43d8692fab4c1d7b"
+    },
+    {
+      "id": "https://github.com/killbus/stream-prism/schemas/v2/present-rpc-error.schema.json",
+      "path": "present-rpc-error.schema.json",
+      "artifact_digest": "sha256:3037b71aab40aedd11f15ac593cdda886252be56c8df52108b32aaf547e8f605"
+    },
+    {
+      "id": "https://github.com/killbus/stream-prism/schemas/v2/present-rpc-request.schema.json",
+      "path": "present-rpc-request.schema.json",
+      "artifact_digest": "sha256:9fc651e71d7a7aea65ecb8f82e1d1dea29fa63603e6f98e3c21d7a419c855653"
+    },
+    {
+      "id": "https://github.com/killbus/stream-prism/schemas/v2/present-rpc-success.schema.json",
+      "path": "present-rpc-success.schema.json",
+      "artifact_digest": "sha256:eeaae39b6ed7b8da30750ffd58af0ca364f042dbb7715768131357029a53571e"
+    }
+  ]
+}

@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/killbus/stream-prism/schemas/v2/present-rpc-request.schema.json",
+  "title": "Present RPC v2 execution request",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "protocol",
+    "schema_fingerprint",
+    "implementation_id",
+    "implementation_revision",
+    "request_id",
+    "deadline_unix_ms",
+    "asset",
+    "requirements"
+  ],
+  "properties": {
+    "protocol": { "const": "present-rpc/2" },
+    "schema_fingerprint": {
+      "$ref": "common.schema.json#/$defs/sha256Digest"
+    },
+    "implementation_id": {
+      "$ref": "common.schema.json#/$defs/trustedIdentifier"
+    },
+    "implementation_revision": {
+      "$ref": "common.schema.json#/$defs/implementationRevision"
+    },
+    "request_id": {
+      "$ref": "common.schema.json#/$defs/opaqueIdentifier"
+    },
+    "deadline_unix_ms": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "asset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["resolution_id", "auth_scope_digest", "representations"],
+      "properties": {
+        "resolution_id": {
+          "$ref": "common.schema.json#/$defs/opaqueIdentifier"
+        },
+        "revision": {
+          "$ref": "common.schema.json#/$defs/sha256Digest"
+        },
+        "auth_scope_digest": {
+          "$ref": "common.schema.json#/$defs/sha256Digest"
+        },
+        "representations": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": {
+            "$ref": "common.schema.json#/$defs/rpcRepresentation"
+          }
+        }
+      }
+    },
+    "requirements": {
+      "$ref": "common.schema.json#/$defs/requirements"
+    }
+  }
+}

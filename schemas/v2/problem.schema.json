@@ -1,0 +1,126 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/killbus/stream-prism/schemas/v2/problem.schema.json",
+  "title": "StreamPrism v2 RFC 9457 problem",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["type", "title", "status", "code"],
+  "properties": {
+    "type": {
+      "type": "string",
+      "format": "uri",
+      "maxLength": 128
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "status": {
+      "type": "integer",
+      "minimum": 400,
+      "maximum": 599
+    },
+    "code": {
+      "type": "string",
+      "enum": [
+        "invalid_request",
+        "resource_not_supported",
+        "requirements_unsatisfied",
+        "upstream_unauthorized",
+        "upstream_failure",
+        "implementation_contract_violation",
+        "temporarily_unavailable",
+        "deployment_not_ready",
+        "deadline_exceeded"
+      ]
+    },
+    "detail": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512
+    },
+    "instance": {
+      "type": "string",
+      "format": "uri-reference",
+      "maxLength": 256
+    },
+    "correlation_id": {
+      "$ref": "common.schema.json#/$defs/opaqueIdentifier"
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "type": { "const": "urn:stream-prism:problem:invalid_request" },
+        "title": { "const": "Invalid request" },
+        "status": { "const": 400 },
+        "code": { "const": "invalid_request" }
+      }
+    },
+    {
+      "properties": {
+        "type": { "const": "urn:stream-prism:problem:resource_not_supported" },
+        "title": { "const": "Resource not supported" },
+        "status": { "const": 404 },
+        "code": { "const": "resource_not_supported" }
+      }
+    },
+    {
+      "properties": {
+        "type": { "const": "urn:stream-prism:problem:requirements_unsatisfied" },
+        "title": { "const": "Requirements unsatisfied" },
+        "status": { "const": 422 },
+        "code": { "const": "requirements_unsatisfied" }
+      }
+    },
+    {
+      "properties": {
+        "type": { "const": "urn:stream-prism:problem:upstream_unauthorized" },
+        "title": { "const": "Upstream authorization failed" },
+        "status": { "const": 502 },
+        "code": { "const": "upstream_unauthorized" }
+      }
+    },
+    {
+      "properties": {
+        "type": { "const": "urn:stream-prism:problem:upstream_failure" },
+        "title": { "const": "Upstream failure" },
+        "status": { "const": 502 },
+        "code": { "const": "upstream_failure" }
+      }
+    },
+    {
+      "properties": {
+        "type": { "const": "urn:stream-prism:problem:implementation_contract_violation" },
+        "title": { "const": "Implementation contract violation" },
+        "status": { "const": 502 },
+        "code": { "const": "implementation_contract_violation" }
+      }
+    },
+    {
+      "properties": {
+        "type": { "const": "urn:stream-prism:problem:temporarily_unavailable" },
+        "title": { "const": "Temporarily unavailable" },
+        "status": { "const": 503 },
+        "code": { "const": "temporarily_unavailable" }
+      }
+    },
+    {
+      "properties": {
+        "type": { "const": "urn:stream-prism:problem:deployment_not_ready" },
+        "title": { "const": "Deployment not ready" },
+        "status": { "const": 503 },
+        "code": { "const": "deployment_not_ready" }
+      }
+    },
+    {
+      "properties": {
+        "type": { "const": "urn:stream-prism:problem:deadline_exceeded" },
+        "title": { "const": "Deadline exceeded" },
+        "status": { "const": 504 },
+        "code": { "const": "deadline_exceeded" }
+      }
+    }
+  ]
+}

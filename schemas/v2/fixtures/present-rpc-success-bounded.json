@@ -1,0 +1,16 @@
+{
+  "protocol": "present-rpc/2",
+  "presentation": {
+    "url": "https://playback.example/session/master.m3u8",
+    "media_type": "application/vnd.apple.mpegurl",
+    "expires_at": "2026-08-21T20:00:00Z",
+    "guarantees": {
+      "finite": true,
+      "random_access": true,
+      "reconnect": true,
+      "stable_lifetime": {
+        "until": "2026-08-21T20:00:00Z"
+      }
+    }
+  }
+}

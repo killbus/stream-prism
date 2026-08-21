@@ -1,0 +1,6 @@
+{
+  "type": "urn:stream-prism:problem:resource_not_supported",
+  "title": "Resource not supported",
+  "status": 404,
+  "code": "resource_not_supported"
+}

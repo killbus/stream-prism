@@ -1,0 +1,6 @@
+{
+  "type": "urn:stream-prism:problem:deadline_exceeded",
+  "title": "Deadline exceeded",
+  "status": 504,
+  "code": "deadline_exceeded"
+}

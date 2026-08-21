@@ -1,0 +1,6 @@
+{
+  "type": "urn:stream-prism:problem:temporarily_unavailable",
+  "title": "Temporarily unavailable",
+  "status": 503,
+  "code": "temporarily_unavailable"
+}

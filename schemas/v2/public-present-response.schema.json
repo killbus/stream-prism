@@ -1,0 +1,6 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/killbus/stream-prism/schemas/v2/public-present-response.schema.json",
+  "title": "POST /v2/present success response",
+  "$ref": "common.schema.json#/$defs/presentation"
+}

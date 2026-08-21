@@ -1,0 +1,6 @@
+{"file":".trellis/tasks/archive/2026-08/07-08-team-a-systematic-audit/core-capability-architecture-audit.md","reason":"Authoritative first-principles architecture, port boundaries, registry split, HLS semantics, and explicit rejected designs."}
+{"file":".trellis/tasks/08-21-capability-architecture-release/research/chatroom-decisions.md","reason":"Converged hosting, API, RPC v2, compatibility, and release rulings from the first goal-driven expert round."}
+{"file":".trellis/tasks/08-21-capability-architecture-release/research/planning-review.md","reason":"Structural blockers and authoritative corrections from the second architecture/ops/skeptic Goal review, including the seven commit owners."}
+{"file":".trellis/tasks/08-21-capability-architecture-release/research/legacy-contract-preservation.md","reason":"V1 URL, redirect, retry, secrecy, and real HLS conformance facts to preserve without retaining the v1 ontology or routes."}
+{"file":".trellis/spec/guides/cross-layer-thinking-guide.md","reason":"Guide ResourceRef-to-Delivery propagation across registry, implementation, config, readiness, and public API."}
+{"file":".trellis/spec/guides/code-reuse-thinking-guide.md","reason":"Guide reuse of bounded HTTP/validation/redirect mechanics without retaining provider/processor concepts."}

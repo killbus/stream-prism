@@ -1,0 +1,8 @@
+{
+  "type": "urn:stream-prism:problem:invalid_request",
+  "title": "Invalid request",
+  "status": 400,
+  "code": "invalid_request",
+  "detail": "The request does not match the v2 contract.",
+  "correlation_id": "corr-01"
+}
