@@ -1,5 +1,7 @@
 # StreamPrism 系统性审计报告
 
+> **当前性提示（2026-08-21）**：本报告主体是 2026-07-08 的历史审计，部分源码事实已经失效；第 7 节及全篇架构/实施建议仅保留为历史记录，不是当前路线。当前最高层架构裁决见 [core-capability-architecture-audit.md](./core-capability-architecture-audit.md)；YouTube composite 的当前源码事实见 [youtube-composite-field-audit.md](./youtube-composite-field-audit.md)，但该 addendum 的所有 schema v2 目标、字段裁决和实施验收也已被最高层裁决取代。任何冲突均以后者为准。
+
 - **审计方**：TEAM A（独立审计，最小化受 TEAM B 叙事影响）
 - **审计对象**：StreamPrism `stream-prism` v0.1.0（Rust ~720 LOC，commit: 首提交/全量未跟踪）
 - **审计日期**：2026-07-08
