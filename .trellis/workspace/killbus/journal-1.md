@@ -47,3 +47,26 @@ Compared Pumpkin, ytdlp-http-wrapper, and cookiecloud-sync workflows; pinned CI 
 ### Status
 
 [OK] **Completed**
+
+
+## Session 3: Composable media response processing
+
+**Date**: 2026-08-21
+**Task**: Composable media response processing
+**Branch**: `main`
+
+### Summary
+
+Added versioned direct/composite playback responses, one-step external processor protocol with bounded idempotent retries, explicit stream mappings, canonical /v1/play and /v1/resolve APIs, protocol documentation and tests; fixed the h2 RustSec advisory; GitHub CI and multi-platform Docker workflows passed.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `810f2fa` | (see git log) |
+| `b41b149` | (see git log) |
+| `57e1b89` | (see git log) |
+
+### Status
+
+[OK] **Completed**
