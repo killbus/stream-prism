@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 3
+- **Total Sessions**: 4
 - **Last Active**: 2026-08-21
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~72 | Active |
+| `journal-1.md` | ~93 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 4 | 2026-08-21 | Capability architecture audit | `5b79574` | `main` |
 | 3 | 2026-08-21 | Composable media response processing | `810f2fa`, `b41b149`, `57e1b89` | `main` |
 | 2 | 2026-08-16 | Harden GitHub workflows | `01f4b93` | `main` |
 | 1 | 2026-08-16 | Stateless STRM playback URL migration | `c70317d` | `main` |
