@@ -64,7 +64,22 @@ pub struct MediaItem {
     pub original_url: String,      // Original video/audio page URL
     pub thumbnail_url: Option<String>,
 }
+
+pub struct MediaResolution {
+    pub sources: Vec<MediaSource>,
+}
+
+pub struct MediaSource {
+    pub role: MediaRole, // muxed | video | audio
+    pub url: String,     // HTTP(S)
+    pub mime_type: Option<String>,
+    pub codec: Option<String>,
+    pub headers: BTreeMap<String, String>, // trusted manifest configuration
+}
 ```
+
+A provider resolution is either one `muxed` source (the direct path) or one
+`video` plus one `audio` source (the composite path). Other shapes are rejected.
 
 ---
 
@@ -124,6 +139,11 @@ response_mapping:
   # this tells Core to unpack and deserialize it first.
   unpack_field: "$.stdout"
 
+  # Required. There are no implicit raw-string, $.url, or
+  # $.entries[0].url fallbacks.
+  stream:
+    direct_url: "$"
+
   feed:
     id: "$.id"
     title: "$.title"
@@ -169,12 +189,15 @@ Client Request (e.g. /feed/rss?url=https://youtube.com/...)
    deserializes the nested string into JSON.
   │
   ▼
-5. Schema Mapping: Core runs JSONPath mapping queries to construct 
-   the internal `MediaFeed` Rust struct.
+5. Schema Mapping: Core runs the manifest's explicit JSONPath mappings to
+   construct `MediaFeed` or `MediaResolution`.
   │
   ▼
-6. Formatting & Response: RssFormatter transforms `MediaFeed` to RSS XML, 
-   returning it to the client with `200 OK`.
+6. Response selection:
+   - Feed: RSS/M3U formatter emits canonical `/v1/play` URLs.
+   - One muxed source: Core returns a temporary redirect directly.
+   - Video + audio: Core invokes one configured HTTP processor, validates its
+     response, and redirects to the returned HLS VOD/static DASH URL.
 ```
 
 ---
@@ -183,39 +206,99 @@ Client Request (e.g. /feed/rss?url=https://youtube.com/...)
 
 ### 5.1 Stateless playback URL (temporary redirect)
 
-The canonical `.strm` form carries the original target URL directly in the
-request path:
+The stable `.strm` form carries the original target URL directly in the request
+path:
 
 ```text
-/resolve/https/www.youtube.com/watch?v=abc123&list=xyz
+/v1/play/https/www.youtube.com/watch?v=abc123&list=xyz
 ```
 
 Core treats the first two segments as the target protocol and host, preserves
 the escaped remaining path and raw query, then executes the matched provider's
-`resolve_stream` action. The resulting media URL is returned with a temporary
-redirect (currently HTTP 307) and `Cache-Control: no-store, private`.
+`resolve_stream` action. A single muxed media URL is returned with HTTP 307 and
+`Cache-Control: no-store, private`.
 
-The legacy `/resolve?url=<percent-encoded-url>` form remains supported. Neither
-form creates a token, URL mapping, session, or persistent state. Because the
-endpoint has no application-level authentication, it is intended for private
-LAN/VPN deployments or access behind a protected reverse proxy.
+`POST /v1/resolve` is the separate versioned JSON integration API. It accepts
+`{"version":"1","url":"https://..."}` and returns only
+`{"version":"1","playback_url":"https://..."}`. Component source URLs are
+never returned.
 
-### 5.2 Bilibili (Proxying) — [PLANNED]
+The pre-1.0 `/resolve/*`, `/resolve?url=...`, and their `?format=json` variants
+are removed and return 404. Existing `.strm`, RSS, and M3U output must be
+regenerated once. `/v1/play` is the durable playback identifier after this
+migration.
 
-> **Note**: Proxy streaming is not yet implemented as of v0.1.0. See [Roadmap](../README.md#roadmap).
+Neither API creates a Core token, URL mapping, session, cache, or persistent
+state. Because these endpoints have no application-level authentication, they
+are intended for private LAN/VPN deployments or access behind a protected
+reverse proxy.
 
-For providers requiring specific headers or CORS handling, the provider's manifest can specify a proxy flag:
+### 5.2 Composite media processor
+
+When explicit stream mappings produce one video and one audio source, the
+provider must configure one `media_processor`:
+
 ```yaml
-actions:
-  resolve_stream:
-    path: "/run"
-    method: "POST"
-    payload: ...
-    proxy_response: true # Core will act as a reverse proxy, forwarding chunks
-    proxy_headers:
-      Referer: "https://www.bilibili.com"
+media_processor:
+  endpoint: "http://media-processor:8090/v1/process"
+  output_profile: "hls_vod" # or dash_static
+  timeout_seconds: 15
+  max_attempts: 3
+  headers:
+    Authorization: "Bearer deployment-secret"
+
+response_mapping:
+  unpack_field: "$.stdout"
+  stream:
+    components:
+      - role: video
+        url: "$.requested_formats[0].url"
+        mime_type: "$.requested_formats[0].mime_type"
+        codec: "$.requested_formats[0].vcodec"
+      - role: audio
+        url: "$.requested_formats[1].url"
+        mime_type: "$.requested_formats[1].mime_type"
+        codec: "$.requested_formats[1].acodec"
 ```
-If `proxy_response` is enabled, instead of sending a 302 redirect, StreamPrism pipes the response chunks directly, injecting the mapped headers.
+
+Core sends one versioned, provider-neutral `mux` request and redirects to the
+validated HTTP(S) playback URL. Transport disconnects and HTTP
+429/502/503/504 are retried before a client response begins, with bounded
+attempts and the same `Idempotency-Key`; usable `Retry-After` values are
+honored. Other 4xx and invalid protocol responses are not retried.
+
+Core does not stream ffmpeg stdout, proxy media bytes, store segments, or own
+processor sessions. The processor must publish reconnect-safe HLS VOD or a
+static DASH MPD for seeking; muxing into a one-way live response alone does not
+provide arbitrary seek. The exact request/response and conformance contract is
+defined in [Media Processor Protocol v1](docs/media-processor-protocol.md).
+
+The shipped YouTube provider remains an explicit direct mapping so the default
+deployment works without a processor. Split `bestvideo+bestaudio` is opt-in via
+`examples/providers/youtube-composite.yaml`. Core has no provider-specific
+yt-dlp or ffmpeg logic.
+
+### 5.3 Security and validation
+
+- All source, processor endpoint, and playback URLs must be HTTP(S).
+- Processor endpoints, profiles, headers, and credentials are trusted manifest
+  configuration and cannot be selected by public request parameters.
+- Logs contain only provider/processor identity, destination host, status, and
+  attempt metadata. Signed query strings, cookies, authorization headers,
+  component URLs, and processor secrets are forbidden.
+- The processor owns source-fetch SSRF/egress policy, process supervision,
+  resource limits, session lifetime, and segment cleanup.
+- Core acceptance uses deterministic mock HTTP processors only. Emby for Kodi
+  Next Gen validation remains a manual downstream handoff.
+
+### 5.4 Header-dependent sources
+
+Core does not proxy media bytes. Trusted component request headers may be
+declared in `response_mapping.stream.components` and are sent inside the
+processor request for the external processor to apply when it fetches those
+sources. A direct source that requires client-incompatible fetch headers is not
+eligible for the direct redirect path; configure a composite/processor flow or
+an external media-aware proxy instead of turning Core into a media data plane.
 
 ---
 
