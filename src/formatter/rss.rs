@@ -1,4 +1,4 @@
-use crate::formatter::Formatter;
+use crate::formatter::{playback_url, Formatter};
 use crate::model::MediaFeed;
 use chrono::{TimeZone, Utc};
 
@@ -26,8 +26,7 @@ impl Formatter for RssFormatter {
 
         let mut rss_items = Vec::new();
         for item in &feed.items {
-            let encoded_original_url = urlencoding::encode(&item.original_url);
-            let resolve_url = format!("{}/resolve?url={}", host_uri, encoded_original_url);
+            let resolve_url = playback_url(host_uri, &item.original_url)?;
 
             let enclosure = rss::EnclosureBuilder::default()
                 .url(resolve_url)

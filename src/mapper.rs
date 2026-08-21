@@ -1,9 +1,11 @@
 use crate::config::ProviderManifest;
-use crate::model::{MediaFeed, MediaItem};
+use crate::model::{http_url_host, MediaFeed, MediaItem, MediaResolution, MediaSource};
 use serde_json::Value;
 use serde_json_path::JsonPath;
 use std::str::FromStr;
 use tracing::error;
+
+const MAX_STREAM_URL_BYTES: usize = 16 * 1024;
 
 pub fn map_feed(
     raw_json: Value,
@@ -77,24 +79,61 @@ pub fn map_feed(
     })
 }
 
-pub fn map_stream(raw_json: Value, provider: &ProviderManifest) -> Result<String, String> {
+pub fn map_stream(raw_json: Value, provider: &ProviderManifest) -> Result<MediaResolution, String> {
     let unpacked = unpack_response(provider, raw_json);
+    let mapping = &provider.response_mapping.stream;
 
-    match unpacked {
-        Value::String(s) => Ok(s),
-        other => {
-            if let Some(stream_url) = query_string(&other, "$.url") {
-                Ok(stream_url)
-            } else if let Some(stream_url) = query_string(&other, "$.entries[0].url") {
-                Ok(stream_url)
-            } else {
-                Err(format!(
-                    "MappingError: Could not extract stream URL from JSON structure: {:?}",
-                    other
-                ))
-            }
-        }
+    if mapping.direct_url.is_some() != mapping.components.is_empty() {
+        return Err(
+            "stream mapping must declare exactly one of direct_url or components".to_string(),
+        );
     }
+
+    let sources = if let Some(path) = &mapping.direct_url {
+        let url = required_http_url(&unpacked, path, "direct_url")?;
+        vec![MediaSource {
+            role: crate::model::MediaRole::Muxed,
+            url,
+            mime_type: None,
+            codec: None,
+            headers: Default::default(),
+        }]
+    } else {
+        mapping
+            .components
+            .iter()
+            .map(|component| {
+                Ok(MediaSource {
+                    role: component.role,
+                    url: required_http_url(&unpacked, &component.url, "component url")?,
+                    mime_type: component
+                        .mime_type
+                        .as_deref()
+                        .and_then(|path| query_string(&unpacked, path)),
+                    codec: component
+                        .codec
+                        .as_deref()
+                        .and_then(|path| query_string(&unpacked, path)),
+                    headers: component.headers.clone(),
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?
+    };
+
+    Ok(MediaResolution { sources })
+}
+
+fn required_http_url(json: &Value, path: &str, field: &str) -> Result<String, String> {
+    let value = query_string(json, path)
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| format!("failed to resolve stream {field} using path '{path}'"))?;
+    if value.len() > MAX_STREAM_URL_BYTES || http_url_host(&value).is_none() {
+        return Err(format!(
+            "stream {field} must resolve to an HTTP(S) URL within size limits"
+        ));
+    }
+    Ok(value)
 }
 
 fn unpack_response(provider: &ProviderManifest, raw_json: Value) -> Value {
@@ -168,6 +207,8 @@ actions:
     payload: {}
 response_mapping:
   unpack_field: "$.stdout"
+  stream:
+    direct_url: "$"
   feed:
     id: "$.id"
     title: "$.title"
@@ -252,9 +293,9 @@ response_mapping:
             "stderr": ""
         });
 
-        let stream_url = map_stream(raw_wrapper_response, &manifest).unwrap();
+        let resolution = map_stream(raw_wrapper_response, &manifest).unwrap();
         assert_eq!(
-            stream_url,
+            resolution.sources[0].url,
             "https://manifest.googlevideo.com/api/expire/..."
         );
     }
@@ -299,8 +340,7 @@ response_mapping:
     }
 
     #[test]
-    fn test_map_stream_non_standard_structure_returns_error() {
-        // map_stream receives a non-string, non-$.url structure — should return Err
+    fn test_map_stream_missing_explicit_path_returns_error() {
         let manifest = get_mock_manifest();
         let raw = json!({
             "exit_code": 0,
@@ -311,21 +351,133 @@ response_mapping:
         });
         let result = map_stream(raw, &manifest);
         assert!(result.is_err());
-        assert!(result.unwrap_err().contains("Could not extract stream URL"));
+        assert!(result.unwrap_err().contains("direct_url"));
     }
 
     #[test]
-    fn test_map_stream_via_entries_url() {
-        // map_stream via $.entries[0].url fallback
+    fn maps_split_video_and_audio_with_metadata() {
+        let yaml = r#"
+id: split
+version: "1"
+endpoint: "http://provider"
+capabilities: { url_patterns: [".*"] }
+actions:
+  fetch_feed: { path: "/run", method: "POST", payload: {} }
+  resolve_stream: { path: "/run", method: "POST", payload: {} }
+response_mapping:
+  stream:
+    components:
+      - role: video
+        url: "$.requested_formats[0].url"
+        mime_type: "$.requested_formats[0].mime_type"
+        codec: "$.requested_formats[0].vcodec"
+        headers: { Referer: "https://trusted.example" }
+      - role: audio
+        url: "$.requested_formats[1].url"
+        mime_type: "$.requested_formats[1].mime_type"
+        codec: "$.requested_formats[1].acodec"
+  feed:
+    id: "$.id"
+    title: "$.title"
+    description: "$.description"
+    author: "$.author"
+    link: "$.link"
+    cover_url: "$.cover"
+    items_path: "$.entries"
+  item:
+    id: "$.id"
+    title: "$.title"
+    description: "$.description"
+    pub_date: "$.timestamp"
+    duration: "$.duration"
+    original_url: "$.url"
+    thumbnail_url: "$.thumbnail"
+"#;
+        let manifest: ProviderManifest = serde_yaml::from_str(yaml).unwrap();
+        let raw = json!({
+            "requested_formats": [
+                {"url": "https://cdn.example/video", "mime_type": "video/mp4", "vcodec": "avc1"},
+                {"url": "https://cdn.example/audio", "mime_type": "audio/mp4", "acodec": "mp4a"}
+            ]
+        });
+        let resolution = map_stream(raw, &manifest).unwrap();
+        assert_eq!(resolution.sources.len(), 2);
+        assert_eq!(resolution.sources[0].role, crate::model::MediaRole::Video);
+        assert_eq!(resolution.sources[0].codec.as_deref(), Some("avc1"));
+        assert_eq!(
+            resolution.sources[0]
+                .headers
+                .get("Referer")
+                .map(String::as_str),
+            Some("https://trusted.example")
+        );
+        assert_eq!(resolution.sources[1].role, crate::model::MediaRole::Audio);
+    }
+
+    #[test]
+    fn rejects_missing_component_value() {
+        let yaml = r#"
+id: split
+version: "1"
+endpoint: "http://provider"
+capabilities: { url_patterns: [".*"] }
+actions:
+  fetch_feed: { path: "/run", method: "POST", payload: {} }
+  resolve_stream: { path: "/run", method: "POST", payload: {} }
+response_mapping:
+  stream:
+    components:
+      - { role: video, url: "$.video.url" }
+      - { role: audio, url: "$.audio.url" }
+  feed:
+    { id: "$.id", title: "$.title", description: "$.description", author: "$.author", link: "$.link", cover_url: "$.cover", items_path: "$.entries" }
+  item:
+    { id: "$.id", title: "$.title", description: "$.description", pub_date: "$.timestamp", duration: "$.duration", original_url: "$.url", thumbnail_url: "$.thumbnail" }
+"#;
+        let manifest: ProviderManifest = serde_yaml::from_str(yaml).unwrap();
+        let error = map_stream(
+            json!({ "video": { "url": "https://cdn.example/video" } }),
+            &manifest,
+        )
+        .unwrap_err();
+        assert!(error.contains("component url"));
+    }
+
+    #[test]
+    fn rejects_unknown_stream_mapping_field() {
+        let yaml = r#"
+id: invalid
+version: "1"
+endpoint: "http://provider"
+capabilities: { url_patterns: [".*"] }
+actions:
+  fetch_feed: { path: "/run", method: "POST", payload: {} }
+  resolve_stream: { path: "/run", method: "POST", payload: {} }
+response_mapping:
+  stream: { direct_url: "$", legacy_fallback: "$.url" }
+  feed:
+    { id: "$.id", title: "$.title", description: "$.description", author: "$.author", link: "$.link", cover_url: "$.cover", items_path: "$.entries" }
+  item:
+    { id: "$.id", title: "$.title", description: "$.description", pub_date: "$.timestamp", duration: "$.duration", original_url: "$.url", thumbnail_url: "$.thumbnail" }
+"#;
+        assert!(serde_yaml::from_str::<ProviderManifest>(yaml).is_err());
+    }
+
+    #[test]
+    fn rejects_non_http_stream_url() {
+        let manifest = get_mock_manifest();
+        let raw = json!({ "stdout": "file:///tmp/media.mp4" });
+        assert!(map_stream(raw, &manifest).unwrap_err().contains("HTTP(S)"));
+    }
+
+    #[test]
+    fn rejects_oversized_stream_url() {
         let manifest = get_mock_manifest();
         let raw = json!({
-            "exit_code": 0,
-            "stdout": serde_json::to_string(&json!({
-                "entries": [{"url": "https://example.com/stream.mp4"}]
-            })).unwrap(),
-            "stderr": ""
+            "stdout": format!("https://cdn.example/{}", "x".repeat(MAX_STREAM_URL_BYTES))
         });
-        let stream_url = map_stream(raw, &manifest).unwrap();
-        assert_eq!(stream_url, "https://example.com/stream.mp4");
+        assert!(map_stream(raw, &manifest)
+            .unwrap_err()
+            .contains("size limits"));
     }
 }

@@ -1,4 +1,4 @@
-use crate::formatter::Formatter;
+use crate::formatter::{playback_url, Formatter};
 use crate::model::MediaFeed;
 
 pub struct M3uFormatter;
@@ -8,8 +8,7 @@ impl Formatter for M3uFormatter {
         let mut output = String::from("#EXTM3U\n");
 
         for item in &feed.items {
-            let encoded_url = urlencoding::encode(&item.original_url);
-            let resolve_url = format!("{}/resolve?url={}", host_uri, encoded_url);
+            let resolve_url = playback_url(host_uri, &item.original_url)?;
             let duration = item.duration.unwrap_or(0);
             let title = &item.title;
 

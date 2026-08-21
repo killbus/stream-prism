@@ -42,6 +42,8 @@ actions:
 
 response_mapping:
   unpack_field: "$.stdout"
+  stream:
+    direct_url: "$"
   feed:
     id: "$.id"
     title: "$.title"

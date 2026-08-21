@@ -2,12 +2,12 @@ use axum::{
     extract::{OriginalUri, Query, State},
     http::{header, uri::Authority, HeaderMap, HeaderValue, StatusCode, Uri},
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{get, post},
     Json, Router,
 };
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
-use tower_http::trace::TraceLayer;
 use tracing::{error, info};
 
 use crate::error::ProviderError;
@@ -21,9 +21,8 @@ pub fn app(registry: Arc<ProviderRegistry>) -> Router {
         .route("/health", get(handle_health))
         .route("/feed/rss", get(handle_rss))
         .route("/feed/m3u", get(handle_m3u))
-        .route("/resolve", get(handle_resolve))
-        .route("/resolve/*target", get(handle_resolve_path))
-        .layer(TraceLayer::new_for_http())
+        .route("/v1/play/*target", get(handle_play_path))
+        .route("/v1/resolve", post(handle_resolve_json))
         .with_state(registry)
 }
 
@@ -41,10 +40,10 @@ async fn handle_rss(
         _ => return (StatusCode::BAD_REQUEST, "Missing 'url' query parameter").into_response(),
     };
 
-    info!("Received RSS request for URL: {}", url);
+    log_target_request("RSS", url);
 
     // Reject non-http(s) URLs to prevent SSRF via wrapper
-    if !url.starts_with("http://") && !url.starts_with("https://") {
+    if crate::model::http_url_host(url).is_none() {
         return (
             StatusCode::BAD_REQUEST,
             "Only http/https URLs are supported",
@@ -56,10 +55,13 @@ async fn handle_rss(
     let feed = match registry.fetch_feed(url).await {
         Ok(f) => f,
         Err(err) => {
-            error!("Failed to fetch feed for URL '{}': {}", url, err);
+            error!(
+                error_kind = provider_error_kind(&err),
+                "Failed to fetch media feed"
+            );
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
-                format!("Failed to retrieve media feed: {}", err),
+                "Failed to retrieve media feed",
             )
                 .into_response();
         }
@@ -109,10 +111,10 @@ async fn handle_m3u(
         _ => return (StatusCode::BAD_REQUEST, "Missing 'url' query parameter").into_response(),
     };
 
-    info!("Received M3U request for URL: {}", url);
+    log_target_request("M3U", url);
 
     // Reject non-http(s) URLs to prevent SSRF via wrapper
-    if !url.starts_with("http://") && !url.starts_with("https://") {
+    if crate::model::http_url_host(url).is_none() {
         return (
             StatusCode::BAD_REQUEST,
             "Only http/https URLs are supported",
@@ -123,10 +125,13 @@ async fn handle_m3u(
     let feed = match registry.fetch_feed(url).await {
         Ok(f) => f,
         Err(err) => {
-            error!("Failed to fetch feed for URL '{}': {}", url, err);
+            error!(
+                error_kind = provider_error_kind(&err),
+                "Failed to fetch media feed"
+            );
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
-                format!("Failed to retrieve media feed: {}", err),
+                "Failed to retrieve media feed",
             )
                 .into_response();
         }
@@ -164,35 +169,39 @@ async fn handle_m3u(
     }
 }
 
-async fn handle_resolve(
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ResolveRequest {
+    version: String,
+    url: String,
+}
+
+#[derive(Debug, Serialize)]
+struct ResolveResponse {
+    version: &'static str,
+    playback_url: String,
+}
+
+async fn handle_resolve_json(
     State(registry): State<Arc<ProviderRegistry>>,
-    Query(params): Query<HashMap<String, String>>,
+    Json(request): Json<ResolveRequest>,
 ) -> Response {
-    let url = match params.get("url") {
-        Some(u) if !u.trim().is_empty() => u.trim(),
-        _ => return (StatusCode::BAD_REQUEST, "Missing 'url' query parameter").into_response(),
-    };
-
-    info!("Received resolve request for URL: {}", url);
-
-    // Reject non-http(s) URLs to prevent SSRF via wrapper
-    if !url.starts_with("http://") && !url.starts_with("https://") {
+    if request.version != "1" {
+        return (StatusCode::BAD_REQUEST, "Unsupported API version").into_response();
+    }
+    let url = request.url.trim();
+    if crate::model::http_url_host(url).is_none() {
         return (
             StatusCode::BAD_REQUEST,
-            "Only http/https URLs are supported",
+            "Only valid http/https URLs are supported",
         )
             .into_response();
     }
-
-    resolve_target(
-        registry,
-        url,
-        params.get("format").map(String::as_str) == Some("json"),
-    )
-    .await
+    log_target_request("JSON resolve", url);
+    resolve_target(registry, url, ResponseKind::Json).await
 }
 
-async fn handle_resolve_path(
+async fn handle_play_path(
     State(registry): State<Arc<ProviderRegistry>>,
     OriginalUri(uri): OriginalUri,
 ) -> Response {
@@ -201,54 +210,90 @@ async fn handle_resolve_path(
         Err(message) => return (StatusCode::BAD_REQUEST, message).into_response(),
     };
 
-    info!("Received path resolve request for URL: {}", url);
-    resolve_target(registry, &url, false).await
+    log_target_request("playback", &url);
+    resolve_target(registry, &url, ResponseKind::Redirect).await
 }
 
-async fn resolve_target(registry: Arc<ProviderRegistry>, url: &str, return_json: bool) -> Response {
+enum ResponseKind {
+    Redirect,
+    Json,
+}
+
+async fn resolve_target(
+    registry: Arc<ProviderRegistry>,
+    url: &str,
+    response_kind: ResponseKind,
+) -> Response {
     match registry.resolve_stream(url).await {
-        Ok(stream_url) => {
-            let stream_url = stream_url.trim().to_string();
-            let Some(stream_uri) = parse_http_url(&stream_url) else {
-                error!("Provider returned a non-http(s) stream URL");
-                return (
-                    StatusCode::BAD_GATEWAY,
-                    "Provider returned an invalid stream URL",
-                )
-                    .into_response();
-            };
-
-            info!(
-                host = stream_uri
-                    .authority()
-                    .map(Authority::host)
-                    .unwrap_or_default(),
-                "Successfully resolved stream URL"
-            );
-
-            if return_json {
-                axum::Json(serde_json::json!({ "url": stream_url })).into_response()
-            } else {
-                redirect_response(&stream_url)
+        Ok(target) => {
+            let host = crate::model::http_url_host(&target.url).unwrap_or_default();
+            info!(host = host, "Successfully resolved stream URL");
+            match response_kind {
+                ResponseKind::Json => Json(ResolveResponse {
+                    version: "1",
+                    playback_url: target.url,
+                })
+                .into_response(),
+                ResponseKind::Redirect => redirect_response(&target.url),
             }
         }
-        Err(ProviderError::Execution { exit_code, stderr }) => {
-            error!(
-                target_url = url,
-                exit_code,
-                stderr = %stderr,
-                "Provider failed to resolve stream"
-            );
+        Err(ProviderError::Execution { exit_code, .. }) => {
+            error!(exit_code, "Provider failed to resolve stream");
             execution_error_response(exit_code).into_response()
         }
         Err(err) => {
-            error!("Failed to resolve stream for URL '{}': {}", url, err);
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("Failed to resolve dynamic stream: {}", err),
-            )
-                .into_response()
+            error!(
+                error_kind = provider_error_kind(&err),
+                "Failed to resolve media target"
+            );
+            provider_error_response(&err).into_response()
         }
+    }
+}
+
+fn provider_error_kind(error: &ProviderError) -> &'static str {
+    match error {
+        ProviderError::Http(_) => "provider_http",
+        ProviderError::Status(_, _) => "provider_status",
+        ProviderError::Execution { .. } => "provider_execution",
+        ProviderError::Mapping(_) => "mapping",
+        ProviderError::InvalidResolution(_) => "invalid_resolution",
+        ProviderError::InvalidSourceUrl => "invalid_source_url",
+        ProviderError::ProcessorNotConfigured => "processor_not_configured",
+        ProviderError::InvalidProcessorConfig(_) => "invalid_processor_config",
+        ProviderError::ProcessorStatus(_) => "processor_status",
+        ProviderError::ProcessorUnavailable => "processor_unavailable",
+        ProviderError::ProcessorTimeout => "processor_timeout",
+        ProviderError::InvalidProcessorResponse(_) => "invalid_processor_response",
+        ProviderError::NotFound(_) => "provider_not_found",
+        ProviderError::InvalidMethod(_) => "invalid_method",
+    }
+}
+
+fn provider_error_response(error: &ProviderError) -> (StatusCode, &'static str) {
+    match error {
+        ProviderError::Execution { exit_code, .. } => execution_error_response(*exit_code),
+        ProviderError::Mapping(_)
+        | ProviderError::InvalidResolution(_)
+        | ProviderError::InvalidSourceUrl
+        | ProviderError::ProcessorNotConfigured
+        | ProviderError::InvalidProcessorResponse(_)
+        | ProviderError::ProcessorStatus(502)
+        | ProviderError::ProcessorStatus(400..=428 | 430..=501 | 505..=599) => {
+            (StatusCode::BAD_GATEWAY, "Media resolution failed")
+        }
+        ProviderError::ProcessorStatus(429 | 503) | ProviderError::ProcessorUnavailable => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Media processor unavailable",
+        ),
+        ProviderError::ProcessorStatus(504) | ProviderError::ProcessorTimeout => {
+            (StatusCode::GATEWAY_TIMEOUT, "Media processor timed out")
+        }
+        ProviderError::InvalidProcessorConfig(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Media processor is misconfigured",
+        ),
+        _ => (StatusCode::INTERNAL_SERVER_ERROR, "Failed to resolve media"),
     }
 }
 
@@ -272,8 +317,8 @@ fn redirect_response(stream_url: &str) -> Response {
 fn reconstruct_target_url(uri: &Uri) -> Result<String, &'static str> {
     let path = uri
         .path()
-        .strip_prefix("/resolve/")
-        .ok_or("Invalid resolve path")?;
+        .strip_prefix("/v1/play/")
+        .ok_or("Invalid playback path")?;
     let mut segments = path.splitn(3, '/');
 
     let scheme = decode_segment(segments.next().unwrap_or_default())?;
@@ -306,6 +351,14 @@ fn reconstruct_target_url(uri: &Uri) -> Result<String, &'static str> {
         return Err("Invalid target URL");
     }
     Ok(target)
+}
+
+fn log_target_request(action: &'static str, url: &str) {
+    if let Some(host) = crate::model::http_url_host(url) {
+        info!(action, target_host = %host, "Received target request");
+    } else {
+        info!(action, "Received invalid target request");
+    }
 }
 
 fn decode_segment(segment: &str) -> Result<String, &'static str> {
@@ -380,7 +433,7 @@ mod tests {
 
     #[test]
     fn reconstructs_target_with_raw_query() {
-        let uri: Uri = "/resolve/https/www.youtube.com/watch?v=abc&list=xyz"
+        let uri: Uri = "/v1/play/https/www.youtube.com/watch?v=abc&list=xyz"
             .parse()
             .unwrap();
 
@@ -392,7 +445,7 @@ mod tests {
 
     #[test]
     fn preserves_escaped_path_and_host_port() {
-        let uri: Uri = "/resolve/https/example.com%3A8443/videos/team%2Fdemo?id=1"
+        let uri: Uri = "/v1/play/https/example.com%3A8443/videos/team%2Fdemo?id=1"
             .parse()
             .unwrap();
 
@@ -405,12 +458,12 @@ mod tests {
     #[test]
     fn rejects_invalid_protocol_host_and_encoding() {
         for raw in [
-            "/resolve/ftp/example.com/file",
-            "/resolve/https//file",
-            "/resolve/https/user%40example.com/file",
-            "/resolve/https/example.com:bad/file",
-            "/resolve/https/example.com%20bad/file",
-            "/resolve/https/example%ZZ.com/file",
+            "/v1/play/ftp/example.com/file",
+            "/v1/play/https//file",
+            "/v1/play/https/user%40example.com/file",
+            "/v1/play/https/example.com:bad/file",
+            "/v1/play/https/example.com%20bad/file",
+            "/v1/play/https/example%ZZ.com/file",
         ] {
             let uri: Uri = raw.parse().unwrap();
             assert!(reconstruct_target_url(&uri).is_err(), "accepted {raw}");
@@ -437,6 +490,22 @@ mod tests {
         assert_eq!(
             execution_error_response(1),
             (StatusCode::BAD_GATEWAY, "Provider execution failed")
+        );
+        assert_eq!(
+            provider_error_response(&ProviderError::ProcessorStatus(429)).0,
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+        assert_eq!(
+            provider_error_response(&ProviderError::ProcessorStatus(502)).0,
+            StatusCode::BAD_GATEWAY
+        );
+        assert_eq!(
+            provider_error_response(&ProviderError::ProcessorStatus(503)).0,
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+        assert_eq!(
+            provider_error_response(&ProviderError::ProcessorStatus(504)).0,
+            StatusCode::GATEWAY_TIMEOUT
         );
     }
 }

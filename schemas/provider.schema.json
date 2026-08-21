@@ -3,111 +3,65 @@
   "title": "ProviderManifest",
   "description": "Schema for StreamPrism Provider Manifest configurations",
   "type": "object",
-  "required": [
-    "id",
-    "version",
-    "endpoint",
-    "capabilities",
-    "actions",
-    "response_mapping"
-  ],
+  "additionalProperties": false,
+  "required": ["id", "version", "endpoint", "capabilities", "actions", "response_mapping"],
   "properties": {
-    "id": {
-      "type": "string",
-      "description": "Unique identifier of the provider"
-    },
-    "version": {
-      "type": "string",
-      "description": "Version of this provider manifest (e.g., 1.0.0)"
-    },
-    "description": {
-      "type": "string",
-      "description": "Optional human-readable description of what this provider does"
-    },
-    "endpoint": {
-      "type": "string",
-      "description": "Base URL endpoint of the provider's HTTP service (e.g., http://localhost:8080)"
-    },
-    "priority": {
-      "type": "integer",
-      "description": "Matching priority. Higher priority manifests are matched first. Defaults to 0.",
-      "default": 0
-    },
+    "id": { "type": "string" },
+    "version": { "type": "string" },
+    "description": { "type": "string" },
+    "endpoint": { "type": "string", "pattern": "^https?://" },
+    "priority": { "type": "integer", "default": 0 },
     "capabilities": {
       "type": "object",
+      "additionalProperties": false,
       "required": ["url_patterns"],
       "properties": {
-        "url_patterns": {
-          "type": "array",
-          "description": "List of regex patterns matching target URLs this provider supports",
-          "items": {
-            "type": "string"
-          }
-        }
+        "url_patterns": { "type": "array", "items": { "type": "string" } }
       }
     },
     "actions": {
       "type": "object",
+      "additionalProperties": false,
       "required": ["fetch_feed", "resolve_stream"],
       "properties": {
-        "fetch_feed": {
-          "$ref": "#/definitions/ActionConfig",
-          "description": "Action details to fetch a unified feed list"
-        },
-        "resolve_stream": {
-          "$ref": "#/definitions/ActionConfig",
-          "description": "Action details to resolve a direct media stream URL"
-        }
+        "fetch_feed": { "$ref": "#/definitions/ActionConfig" },
+        "resolve_stream": { "$ref": "#/definitions/ActionConfig" }
       }
     },
+    "media_processor": { "$ref": "#/definitions/MediaProcessor" },
     "response_mapping": {
       "type": "object",
-      "required": ["feed", "item"],
+      "additionalProperties": false,
+      "required": ["stream", "feed", "item"],
       "properties": {
-        "unpack_field": {
-          "type": "string",
-          "description": "Optional JSONPath to a string field containing wrapped JSON string to unpack first"
-        },
+        "unpack_field": { "type": "string" },
+        "stream": { "$ref": "#/definitions/StreamMapping" },
         "feed": {
           "type": "object",
-          "required": [
-            "id",
-            "title",
-            "description",
-            "author",
-            "link",
-            "cover_url",
-            "items_path"
-          ],
+          "additionalProperties": false,
+          "required": ["id", "title", "description", "author", "link", "cover_url", "items_path"],
           "properties": {
-            "id": { "type": "string", "description": "JSONPath to the feed ID" },
-            "title": { "type": "string", "description": "JSONPath to the feed title" },
-            "description": { "type": "string", "description": "JSONPath to the feed description" },
-            "author": { "type": "string", "description": "JSONPath to the feed author/uploader" },
-            "link": { "type": "string", "description": "JSONPath to the feed original page link" },
-            "cover_url": { "type": "string", "description": "JSONPath to the feed cover/channel image URL" },
-            "items_path": { "type": "string", "description": "JSONPath pointing to the list of episodes/videos" }
+            "id": { "type": "string" },
+            "title": { "type": "string" },
+            "description": { "type": "string" },
+            "author": { "type": "string" },
+            "link": { "type": "string" },
+            "cover_url": { "type": "string" },
+            "items_path": { "type": "string" }
           }
         },
         "item": {
           "type": "object",
-          "required": [
-            "id",
-            "title",
-            "description",
-            "pub_date",
-            "duration",
-            "original_url",
-            "thumbnail_url"
-          ],
+          "additionalProperties": false,
+          "required": ["id", "title", "description", "pub_date", "duration", "original_url", "thumbnail_url"],
           "properties": {
-            "id": { "type": "string", "description": "JSONPath to the episode/item ID" },
-            "title": { "type": "string", "description": "JSONPath to the episode/item title" },
-            "description": { "type": "string", "description": "JSONPath to the episode/item description" },
-            "pub_date": { "type": "string", "description": "JSONPath to the publication date timestamp (unix epoch seconds)" },
-            "duration": { "type": "string", "description": "JSONPath to the duration in seconds" },
-            "original_url": { "type": "string", "description": "JSONPath to the episode original page URL" },
-            "thumbnail_url": { "type": "string", "description": "JSONPath to the episode thumbnail image URL" }
+            "id": { "type": "string" },
+            "title": { "type": "string" },
+            "description": { "type": "string" },
+            "pub_date": { "type": "string" },
+            "duration": { "type": "string" },
+            "original_url": { "type": "string" },
+            "thumbnail_url": { "type": "string" }
           }
         }
       }
@@ -116,28 +70,76 @@
   "definitions": {
     "ActionConfig": {
       "type": "object",
+      "additionalProperties": false,
       "required": ["path", "method", "payload"],
       "properties": {
-        "path": {
-          "type": "string",
-          "description": "Subpath relative to the provider's endpoint (e.g., /run)"
-        },
-        "method": {
-          "type": "string",
-          "enum": ["GET", "POST", "PUT", "DELETE"],
-          "description": "HTTP request method"
-        },
-        "headers": {
-          "type": "object",
-          "description": "Custom HTTP headers to include in the request",
-          "additionalProperties": {
-            "type": "string"
-          }
-        },
-        "payload": {
-          "type": ["object", "array", "string", "number", "boolean", "null"],
-          "description": "JSON payload structure. Supports {{target_url}} macro interpolation."
+        "path": { "type": "string" },
+        "method": { "type": "string", "enum": ["GET", "POST", "PUT", "DELETE"] },
+        "headers": { "$ref": "#/definitions/Headers" },
+        "payload": { "type": ["object", "array", "string", "number", "boolean", "null"] }
+      }
+    },
+    "Headers": {
+      "type": "object",
+      "maxProperties": 32,
+      "propertyNames": { "maxLength": 256 },
+      "additionalProperties": { "type": "string", "maxLength": 8192 }
+    },
+    "StreamMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "direct_url": { "type": "string" },
+        "components": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": { "$ref": "#/definitions/ComponentMapping" },
+          "allOf": [
+            {
+              "contains": {
+                "type": "object",
+                "required": ["role"],
+                "properties": { "role": { "const": "video" } }
+              }
+            },
+            {
+              "contains": {
+                "type": "object",
+                "required": ["role"],
+                "properties": { "role": { "const": "audio" } }
+              }
+            }
+          ]
         }
+      },
+      "oneOf": [
+        { "required": ["direct_url"], "not": { "required": ["components"] } },
+        { "required": ["components"], "not": { "required": ["direct_url"] } }
+      ]
+    },
+    "ComponentMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["role", "url"],
+      "properties": {
+        "role": { "type": "string", "enum": ["video", "audio"] },
+        "url": { "type": "string" },
+        "mime_type": { "type": "string" },
+        "codec": { "type": "string" },
+        "headers": { "$ref": "#/definitions/Headers" }
+      }
+    },
+    "MediaProcessor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["endpoint"],
+      "properties": {
+        "endpoint": { "type": "string", "pattern": "^https?://" },
+        "output_profile": { "type": "string", "enum": ["hls_vod", "dash_static"], "default": "hls_vod" },
+        "timeout_seconds": { "type": "integer", "minimum": 1, "maximum": 120, "default": 15 },
+        "max_attempts": { "type": "integer", "minimum": 1, "maximum": 5, "default": 3 },
+        "headers": { "$ref": "#/definitions/Headers" }
       }
     }
   }
