@@ -3,6 +3,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use url::{Host, Url};
 
@@ -18,24 +19,28 @@ use crate::ports::{
     DirectLocatorMaterializer, LeaseMaterializer, PortError, PortErrorKind, PortKind,
 };
 
-#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Ord, PartialOrd, Hash, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct CapabilityKey {
     pub contract_id: String,
     pub major: u16,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Ord, PartialOrd, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum DefinitionProvenance {
     CoreRelease,
     OperatorTrustStore,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Ord, PartialOrd, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum EntailmentRule {
     PositiveRequirementsV1,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct CapabilityDefinition {
     pub definition_digest: String,
     pub provenance: DefinitionProvenance,
@@ -64,13 +69,15 @@ impl CapabilityDefinition {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Ord, PartialOrd, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum HostingKind {
     Builtin,
     Rpc,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct DescriptorCommon {
     pub implementation_id: String,
     pub revision: String,
@@ -84,7 +91,8 @@ pub struct DescriptorCommon {
     pub conformance_record_digest: String,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Ord, PartialOrd, Hash, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct DescriptorKey {
     pub implementation_id: String,
     pub revision: String,
@@ -99,20 +107,23 @@ impl DescriptorCommon {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct ResolveDescriptor {
     pub common: DescriptorCommon,
     pub accepted_resource_schemes: BTreeSet<String>,
     pub produced_evidence_methods: BTreeSet<EvidenceMethod>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Ord, PartialOrd, Hash, Serialize)]
+#[serde(tag = "kind", content = "seconds", rename_all = "snake_case")]
 pub enum SourceLifetimeRequirement {
     Any,
     AtLeastSeconds(u64),
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct SourceFactRequirements {
     pub finite: RequirementLevel,
     pub random_access: RequirementLevel,
@@ -122,7 +133,8 @@ pub struct SourceFactRequirements {
     pub stable_lifetime: SourceLifetimeRequirement,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct PresentInputContract {
     pub minimum_representations: usize,
     pub maximum_representations: usize,
@@ -190,13 +202,15 @@ impl SourceFactRequirements {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(tag = "kind", content = "seconds", rename_all = "snake_case")]
 pub enum StableLifetimeClaim {
     AtLeastSeconds(u64),
     Unbounded,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct ProducedGuarantees {
     pub media_types: BTreeSet<String>,
     pub finite: bool,
@@ -278,7 +292,8 @@ impl GuaranteeFacts {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(tag = "kind", content = "guarantees", rename_all = "snake_case")]
 pub enum PresentGuaranteeBasis {
     Conformance(ProducedGuarantees),
     PreserveSoleSource,
@@ -323,21 +338,24 @@ impl PresentGuaranteeBasis {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct PresentDescriptor {
     pub common: DescriptorCommon,
     pub input_contract: PresentInputContract,
     pub guarantee_basis: PresentGuaranteeBasis,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct RenderDescriptor {
     pub common: DescriptorCommon,
     pub accepted_media_types: BTreeSet<String>,
     pub delivery_kinds: BTreeSet<DeliveryRequirements>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(tag = "port", rename_all = "snake_case")]
 pub enum ImplementationDescriptor {
     Resolve(ResolveDescriptor),
     Present(PresentDescriptor),
@@ -380,14 +398,16 @@ impl ImplementationDescriptor {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Ord, PartialOrd, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct SignedRecordAttestation {
     pub record_digest: String,
     pub signer_id: String,
     pub signature_digest: String,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum RecordTrustProof {
     Allowlisted,
     Signed {
@@ -427,7 +447,8 @@ impl TrustStore {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct ConformanceRecord {
     pub record_digest: String,
     pub descriptor_digest: String,
@@ -821,6 +842,10 @@ pub enum RegistryBuildError {
     DuplicateDefinition(CapabilityKey),
     DuplicateDescriptor(DescriptorKey),
     DuplicateConformanceRecord(String),
+    UnreferencedDefinition(CapabilityKey),
+    UnreferencedDescriptor(DescriptorKey),
+    UnreferencedConformanceRecord(String),
+    UntrustedConformanceRecord(String),
     DuplicateBinding(DescriptorKey),
     DuplicatePreset(String),
     MissingDefinition(DescriptorKey),
@@ -878,8 +903,20 @@ impl RegistrySnapshot {
             validate_descriptor(key, descriptor, &definitions, &records, &input.trust_store)?;
         }
 
+        validate_trusted_artifact_closure(
+            &definitions,
+            &descriptors,
+            &records,
+            &input.trust_store,
+        )?;
+
         let (bindings, bindings_by_implementation) =
             normalize_bindings(input.bindings, &descriptors, &definitions)?;
+        for key in descriptors.keys() {
+            if !bindings.contains_key(key) {
+                return Err(RegistryBuildError::UnreferencedDescriptor(key.clone()));
+            }
+        }
         let presets = normalize_presets(
             input.presets,
             &descriptors,
@@ -907,6 +944,13 @@ impl RegistrySnapshot {
 
     pub fn generation(&self) -> &RegistryGeneration {
         &self.generation
+    }
+
+    pub(crate) fn bind_effective_deployment(&mut self, deployment_fingerprint: &str) {
+        let mut canonical = CanonicalDigest::new("effective-deployment/1");
+        canonical.field("registry_generation", self.generation.as_str());
+        canonical.field("deployment_fingerprint", deployment_fingerprint);
+        self.generation = RegistryGeneration::from_digest(canonical.finish());
     }
 
     pub fn definition(&self, key: &CapabilityKey) -> Option<&CapabilityDefinition> {
@@ -1137,6 +1181,41 @@ impl RegistrySnapshot {
             },
         })
     }
+}
+
+fn validate_trusted_artifact_closure(
+    definitions: &BTreeMap<CapabilityKey, CapabilityDefinition>,
+    descriptors: &BTreeMap<DescriptorKey, ImplementationDescriptor>,
+    records: &BTreeMap<String, ConformanceRecord>,
+    trust_store: &TrustStore,
+) -> Result<(), RegistryBuildError> {
+    let referenced_definitions = descriptors
+        .values()
+        .map(|descriptor| &descriptor.common().capability)
+        .collect::<BTreeSet<_>>();
+    for key in definitions.keys() {
+        if !referenced_definitions.contains(key) {
+            return Err(RegistryBuildError::UnreferencedDefinition(key.clone()));
+        }
+    }
+
+    let referenced_records = descriptors
+        .values()
+        .map(|descriptor| descriptor.common().conformance_record_digest.as_str())
+        .collect::<BTreeSet<_>>();
+    for (digest, record) in records {
+        if !trust_store.trusts(record) {
+            return Err(RegistryBuildError::UntrustedConformanceRecord(
+                digest.clone(),
+            ));
+        }
+        if !referenced_records.contains(digest.as_str()) {
+            return Err(RegistryBuildError::UnreferencedConformanceRecord(
+                digest.clone(),
+            ));
+        }
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
@@ -1650,7 +1729,14 @@ fn normalize_bindings(
             } => {
                 let parsed = Url::parse(endpoint_origin)
                     .map_err(|_| invalid("binding.rpc_endpoint_origin"))?;
-                if parsed.scheme() != "https"
+                let loopback = match parsed.host() {
+                    Some(Host::Domain("localhost")) => true,
+                    Some(Host::Ipv4(address)) => address.is_loopback(),
+                    Some(Host::Ipv6(address)) => address.is_loopback(),
+                    _ => false,
+                };
+                if !matches!(parsed.scheme(), "http" | "https")
+                    || (parsed.scheme() == "http" && !loopback)
                     || parsed.host().is_none()
                     || !parsed.username().is_empty()
                     || parsed.password().is_some()
@@ -2590,6 +2676,55 @@ mod tests {
         assert!(matches!(
             RegistrySnapshot::build(input),
             Err(RegistryBuildError::TrustMismatch(_))
+        ));
+    }
+
+    #[test]
+    fn rejects_untrusted_and_trusted_orphan_records() {
+        let mut input = build_input(&[("presenter.hls-a", ARTIFACT_A, 7_200)]);
+        let mut orphan = input.conformance_records[0].clone();
+        orphan.implementation_id = "presenter.orphan".into();
+        orphan.revision = "9.9.9".into();
+        orphan.seal_content_digest();
+        let orphan_digest = orphan.record_digest.clone();
+        input.conformance_records.push(orphan);
+
+        assert!(matches!(
+            RegistrySnapshot::build(input.clone()),
+            Err(RegistryBuildError::UntrustedConformanceRecord(digest))
+                if digest == orphan_digest
+        ));
+
+        input
+            .trust_store
+            .allowlisted_record_digests
+            .insert(orphan_digest.clone());
+        assert!(matches!(
+            RegistrySnapshot::build(input),
+            Err(RegistryBuildError::UnreferencedConformanceRecord(digest))
+                if digest == orphan_digest
+        ));
+    }
+
+    #[test]
+    fn rejects_unbound_descriptors_and_unused_definitions() {
+        let mut input = build_input(&[("presenter.hls-a", ARTIFACT_A, 7_200)]);
+        input.bindings.clear();
+        assert!(matches!(
+            RegistrySnapshot::build(input),
+            Err(RegistryBuildError::UnreferencedDescriptor(_))
+        ));
+
+        let mut input = build_input(&[("presenter.hls-a", ARTIFACT_A, 7_200)]);
+        let unused = definition_for("media.presentation.unused");
+        input
+            .trust_store
+            .trusted_definition_digests
+            .insert(unused.definition_digest.clone());
+        input.definitions.push(unused);
+        assert!(matches!(
+            RegistrySnapshot::build(input),
+            Err(RegistryBuildError::UnreferencedDefinition(_))
         ));
     }
 
