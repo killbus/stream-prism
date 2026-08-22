@@ -16,21 +16,24 @@ use url::{Host, Url};
 use crate::domain::{
     DurationState, Effect, EffectSet, MediaAsset, PresentationGuarantees,
     PresentationLeaseMaterial, PresentationRef, PresentationRequirements,
-    PresentationStableLifetime, RequestContext, RequirementLevel, SourceCapabilities,
-    SourceLeaseMaterial, SourceStableLifetime, StreamKind, SupportState, MAX_REPRESENTATIONS,
-    MAX_URL_BYTES,
+    PresentationStableLifetime, RegistryGeneration, RequestContext, RequirementLevel,
+    SourceCapabilities, SourceLeaseMaterial, SourceStableLifetime, StreamKind, SupportState,
+    MAX_REPRESENTATIONS, MAX_URL_BYTES,
 };
 use crate::ports::{
     LeaseMaterializer, PortError, PortErrorKind, Present, RetryAfterDeltaSeconds,
     TransportAttemptObservation,
 };
 use crate::registry::{
-    DescriptorKey, ProducedGuarantees, SealedInvocationTarget, SealedPresentInvocation,
+    DescriptorKey, HostingBinding, ImplementationDescriptor, PresentGuaranteeBasis,
+    ProducedGuarantees, RegistrySnapshot, SealedInvocationTarget, SealedPresentInvocation,
     StableLifetimeClaim,
 };
 
 pub const PRESENT_RPC_PROTOCOL: &str = "present-rpc/2";
 pub const PRESENT_PORT: &str = "media.present/1";
+pub const PRESENT_RPC_SCHEMA_FINGERPRINT: &str =
+    "sha256:4cd4aec93627442b5fabe3c255ce2e1f7cd9e4c48e9c28627b2e222da8e1e7e7";
 pub const MAX_RPC_REQUEST_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_RPC_RESPONSE_BYTES: usize = 256 * 1024;
 
@@ -94,18 +97,18 @@ pub trait SecretResolver: Send + Sync {
 }
 
 #[derive(Clone)]
-pub struct RpcPresenterConfig {
-    pub endpoint_origin: String,
-    pub allowed_playback_origins: BTreeSet<String>,
-    pub implementation_id: String,
-    pub implementation_revision: String,
-    pub artifact_digest: String,
-    pub conformance_record_digest: String,
-    pub schema_fingerprint: String,
-    pub required_effects: EffectSet,
-    pub produced_guarantees: ProducedGuarantees,
-    pub maximum_response_bytes: usize,
-    pub secret_ref: Option<String>,
+struct RpcPresenterConfig {
+    endpoint_origin: String,
+    allowed_playback_origins: BTreeSet<String>,
+    implementation_id: String,
+    implementation_revision: String,
+    artifact_digest: String,
+    conformance_record_digest: String,
+    required_effects: EffectSet,
+    produced_guarantees: ProducedGuarantees,
+    maximum_response_bytes: usize,
+    secret_ref: Option<String>,
+    registry_generation: RegistryGeneration,
 }
 
 impl fmt::Debug for RpcPresenterConfig {
@@ -120,7 +123,7 @@ impl fmt::Debug for RpcPresenterConfig {
             .field("implementation_revision", &self.implementation_revision)
             .field("artifact_digest", &self.artifact_digest)
             .field("conformance_record_digest", &self.conformance_record_digest)
-            .field("schema_fingerprint", &self.schema_fingerprint)
+            .field("schema_fingerprint", &PRESENT_RPC_SCHEMA_FINGERPRINT)
             .field("required_effects", &self.required_effects)
             .field("produced_guarantees", &self.produced_guarantees)
             .field("maximum_response_bytes", &self.maximum_response_bytes)
@@ -148,6 +151,23 @@ pub struct RpcPresenterClient {
     produced_guarantees: ProducedGuarantees,
     maximum_response_bytes: usize,
     authorization: Option<RpcAuthorization>,
+    registry_generation: RegistryGeneration,
+}
+
+#[derive(Clone, Debug)]
+pub struct VerifiedRpcHandshake {
+    descriptor: DescriptorKey,
+    registry_generation: RegistryGeneration,
+}
+
+impl VerifiedRpcHandshake {
+    pub(crate) fn descriptor(&self) -> &DescriptorKey {
+        &self.descriptor
+    }
+
+    pub(crate) fn registry_generation(&self) -> &RegistryGeneration {
+        &self.registry_generation
+    }
 }
 
 impl fmt::Debug for RpcPresenterClient {
@@ -168,7 +188,61 @@ impl fmt::Debug for RpcPresenterClient {
 }
 
 impl RpcPresenterClient {
-    pub fn new(
+    pub fn from_registry(
+        registry: &RegistrySnapshot,
+        descriptor: &DescriptorKey,
+        allowed_playback_origins: BTreeSet<String>,
+        secrets: &dyn SecretResolver,
+    ) -> Result<Self, RpcPresenterConfigError> {
+        let implementation = registry
+            .descriptor(descriptor)
+            .ok_or(RpcPresenterConfigError::InvalidIdentity)?;
+        let ImplementationDescriptor::Present(present) = implementation else {
+            return Err(RpcPresenterConfigError::InvalidIdentity);
+        };
+        let PresentGuaranteeBasis::Conformance(produced_guarantees) = &present.guarantee_basis
+        else {
+            return Err(RpcPresenterConfigError::InvalidIdentity);
+        };
+        let record = registry
+            .conformance_record(&present.common.conformance_record_digest)
+            .ok_or(RpcPresenterConfigError::InvalidIdentity)?;
+        let binding = registry
+            .binding(descriptor)
+            .ok_or(RpcPresenterConfigError::InvalidIdentity)?;
+        let HostingBinding::Rpc {
+            endpoint_origin,
+            secret_ref,
+        } = &binding.hosting
+        else {
+            return Err(RpcPresenterConfigError::InvalidIdentity);
+        };
+        if record.implementation_id != present.common.implementation_id
+            || record.revision != present.common.revision
+            || record.artifact_digest != present.common.artifact_digest
+            || record.record_digest != present.common.conformance_record_digest
+        {
+            return Err(RpcPresenterConfigError::InvalidIdentity);
+        }
+        Self::new(
+            RpcPresenterConfig {
+                endpoint_origin: endpoint_origin.clone(),
+                allowed_playback_origins,
+                implementation_id: present.common.implementation_id.clone(),
+                implementation_revision: present.common.revision.clone(),
+                artifact_digest: present.common.artifact_digest.clone(),
+                conformance_record_digest: record.record_digest.clone(),
+                required_effects: present.common.required_effects.clone(),
+                produced_guarantees: produced_guarantees.clone(),
+                maximum_response_bytes: MAX_RPC_RESPONSE_BYTES,
+                secret_ref: secret_ref.clone(),
+                registry_generation: registry.generation().clone(),
+            },
+            secrets,
+        )
+    }
+
+    fn new(
         config: RpcPresenterConfig,
         secrets: &dyn SecretResolver,
     ) -> Result<Self, RpcPresenterConfigError> {
@@ -176,11 +250,7 @@ impl RpcPresenterClient {
             .map_err(|_| RpcPresenterConfigError::InvalidIdentity)?;
         crate::domain::validate_revision(&config.implementation_revision)
             .map_err(|_| RpcPresenterConfigError::InvalidIdentity)?;
-        for digest in [
-            &config.artifact_digest,
-            &config.conformance_record_digest,
-            &config.schema_fingerprint,
-        ] {
+        for digest in [&config.artifact_digest, &config.conformance_record_digest] {
             crate::domain::validate_sha256_digest(digest)
                 .map_err(|_| RpcPresenterConfigError::InvalidIdentity)?;
         }
@@ -260,15 +330,19 @@ impl RpcPresenterClient {
             implementation_revision: config.implementation_revision,
             artifact_digest: config.artifact_digest,
             conformance_record_digest: config.conformance_record_digest,
-            schema_fingerprint: config.schema_fingerprint,
+            schema_fingerprint: PRESENT_RPC_SCHEMA_FINGERPRINT.into(),
             required_effects: config.required_effects,
             produced_guarantees: config.produced_guarantees,
             maximum_response_bytes: config.maximum_response_bytes,
             authorization,
+            registry_generation: config.registry_generation,
         })
     }
 
-    pub async fn validate_handshake(&self, context: &RequestContext) -> Result<(), PortError> {
+    pub async fn validate_handshake(
+        &self,
+        context: &RequestContext,
+    ) -> Result<VerifiedRpcHandshake, PortError> {
         self.validate_invocation_context(context)?;
         let request = self.with_protocol_headers(self.client.get(self.handshake_url.clone()));
         let response = send_bounded(request, self.maximum_response_bytes, context).await?;
@@ -294,7 +368,13 @@ impl RpcPresenterClient {
                 "Present RPC handshake identity does not match trusted local data",
             ));
         }
-        Ok(())
+        Ok(VerifiedRpcHandshake {
+            descriptor: DescriptorKey {
+                implementation_id: self.implementation_id.clone(),
+                revision: self.implementation_revision.clone(),
+            },
+            registry_generation: self.registry_generation.clone(),
+        })
     }
 
     #[allow(dead_code)]
@@ -322,6 +402,10 @@ impl RpcPresenterClient {
     fn validate_invocation_context(&self, context: &RequestContext) -> Result<(), PortError> {
         if !context.has_time_remaining(Utc::now()) {
             return Err(PortError::new(PortErrorKind::DeadlineExceeded));
+        }
+        if context.registry_generation != self.registry_generation {
+            return Err(PortError::new(PortErrorKind::Misconfigured)
+                .with_safe_detail("Present RPC client belongs to another registry generation"));
         }
         if !context.effect_grants.is_superset(&self.required_effects) {
             return Err(PortError::new(PortErrorKind::EffectDenied));
@@ -1259,7 +1343,7 @@ mod tests {
 
     use super::*;
 
-    const SCHEMA: &str = "sha256:4cd4aec93627442b5fabe3c255ce2e1f7cd9e4c48e9c28627b2e222da8e1e7e7";
+    const SCHEMA: &str = PRESENT_RPC_SCHEMA_FINGERPRINT;
     const ARTIFACT: &str =
         "sha256:2222222222222222222222222222222222222222222222222222222222222222";
     const RECORD: &str = "sha256:3333333333333333333333333333333333333333333333333333333333333333";
@@ -1313,6 +1397,17 @@ mod tests {
         ])
     }
 
+    #[test]
+    fn compiled_rpc_schema_fingerprint_matches_the_release_manifest() {
+        let manifest: Value =
+            serde_json::from_str(include_str!("../schemas/v2/contract-manifest.json"))
+                .expect("valid contract manifest");
+        assert_eq!(
+            manifest["schema_fingerprint"],
+            Value::String(PRESENT_RPC_SCHEMA_FINGERPRINT.into())
+        );
+    }
+
     fn requirements() -> PresentationRequirements {
         PresentationRequirements::new(
             vec!["application/vnd.apple.mpegurl".into()],
@@ -1346,7 +1441,6 @@ mod tests {
             implementation_revision: "2.0.0+artifact1".into(),
             artifact_digest: ARTIFACT.into(),
             conformance_record_digest: RECORD.into(),
-            schema_fingerprint: SCHEMA.into(),
             required_effects: required_effects(),
             produced_guarantees: ProducedGuarantees {
                 media_types: BTreeSet::from(["application/vnd.apple.mpegurl".into()]),
@@ -1357,6 +1451,7 @@ mod tests {
             },
             maximum_response_bytes: MAX_RPC_RESPONSE_BYTES,
             secret_ref: Some("env://PRESENTER_TOKEN".into()),
+            registry_generation: RegistryGeneration::from_digest(SCHEMA.into()),
         }
     }
 
