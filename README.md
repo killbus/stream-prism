@@ -1,207 +1,159 @@
 # StreamPrism
 
-StreamPrism (流光三棱镜) is a stateless streaming media gateway and protocol converter written in Rust.
-
-It is designed under the **"Prism Metaphor"**: it takes a single, raw streaming source (like a YouTube/Bilibili channel or video URL) as the input "light beam", and refracts it into standard protocol feeds (currently RSS/Podcast XML; M3U and WebDAV are planned - see [Roadmap](#roadmap)) without saving any media bytes to local disk.
-
-```
-                  ┌──────────────┐
-                  │ Input Source │ (YouTube / Bilibili / RSS / Local)
-                  └──────┬───────┘
-                         │ (Incoming URL)
-                         ▼
-                ╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲
-               ╱                  ╲
-              ╱    StreamPrism     ╲  (Declarative Core Engine)
-             ╱                      ╲
-            ╱╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╱╲╲
-               │               │
-               │ (RSS)         │ (M3U)
-               ▼               ▼
-          ┌────────┐     ┌──────────┐
-          │Podcast │     │ IPTV /   │
-          │ Reader │     │ VLC      │
-          └────────┘     └──────────┘
-
-  Planned: WebDAV VFS (see Roadmap).
-```
-
-## Key Features
-
-- **Stateless Core & Zero Media Bandwidth**: Core resolves control-plane metadata and returns temporary redirects. It does not proxy media bytes, store segments, or own playback sessions. Direct muxed sources need no processor; split video/audio can be handed to one configured HTTP media processor.
-- **Dynamic Provider Manifests (Decoupled Core)**: Core engine loads JSON/YAML provider specifications on startup to register URL matchers, request parameters, and response mappings, remaining agnostic of specific media platforms or scraper tools.
-- **JSONPath Response Transformation**: Automatically maps custom JSON payloads from scraper services (like `ytdlp-http-wrapper` or native APIs) into a Unified Media Schema.
-- **Multi-Protocol Outputs**:
-  - **RSS/Podcast Feeds**: Podcast-compliant XML feeds for Miniflux and mobile podcast apps.
-  - **M3U Playlists**: Playlists compatible with Apple TV Infuse, VLC, or IPTV players.
-
-## Quick Start
-
-### 1. Configure a Provider (`providers/ytdlp.yaml`)
-To plug `ytdlp-http-wrapper` into StreamPrism, place a manifest file in the `providers` directory:
-
-```yaml
-id: "ytdlp-wrapper"
-version: "1.0.0"
-endpoint: "http://localhost:8080"
-capabilities:
-  url_patterns:
-    - "^https?://(www\\.)?youtube\\.com/.*"
-actions:
-  fetch_feed:
-    path: "/run"
-    method: "POST"
-    payload:
-      args: ["--flat-playlist", "--dump-single-json", "{{target_url}}"]
-  resolve_stream:
-    path: "/run"
-    method: "POST"
-    payload:
-      args: ["-g", "-f", "best[ext=mp4]/best", "{{target_url}}"]
-response_mapping:
-  unpack_field: "$.stdout"
-  stream:
-    direct_url: "$"
-  feed:
-    id: "$.id"
-    title: "$.title"
-    description: "$.description"
-    author: "$.uploader"
-    link: "$.webpage_url"
-    cover_url: "$.thumbnails[0].url"
-    items_path: "$.entries"
-  item:
-    id: "$.id"
-    title: "$.title"
-    description: "$.description"
-    pub_date: "$.timestamp"
-    duration: "$.duration"
-    original_url: "$.url"
-    thumbnail_url: "$.thumbnail"
-```
-
-### 2. Run with Docker Compose
-StreamPrism runs alongside any configured provider (e.g. `ytdlp-http-wrapper`):
-
-```yaml
-version: '3.8'
-
-services:
-  ytdlp-wrapper:
-    image: ghcr.io/killbus/ytdlp-http-wrapper:latest
-    container_name: ytdlp-wrapper
-    expose:
-      - "8080"
-    environment:
-      - HOST=0.0.0.0
-      - PORT=8080
-    restart: unless-stopped
-
-  stream-prism:
-    image: ghcr.io/killbus/stream-prism:latest
-    container_name: stream-prism
-    ports:
-      - "8080:8080"
-    volumes:
-      - ./providers:/app/providers
-    environment:
-      - RUST_LOG=info
-      - WEB_HOST=0.0.0.0
-      - WEB_PORT=8080
-    depends_on:
-      - ytdlp-wrapper
-    restart: unless-stopped
-```
-
-### 3. Subscribe to Feeds
-
-#### RSS/Podcast Feed (Miniflux / NetNewsWire)
-```http
-http://localhost:8080/feed/rss?url=https://www.youtube.com/watch?v=dQw4w9WgXcQ
-```
-
-#### M3U Playlist (VLC / Apple TV Infuse)
-```http
-http://localhost:8080/feed/m3u?url=https://www.youtube.com/@GoogleDeepMind
-```
-
-#### Stateless `.strm` Playback
-
-Put one Resin-like playback URL in each `.strm` file. The target protocol,
-host, escaped path, and raw query are carried directly in the URL; StreamPrism
-stores no URL mapping or session state.
+StreamPrism is a stateless media control plane written in Rust. Version 0.2.0
+uses one fixed, typed pipeline:
 
 ```text
-http://localhost:8080/v1/play/https/www.youtube.com/watch?v=dQw4w9WgXcQ
+ResourceRef -> Resolve@1 -> MediaAsset@1
+            -> Present@1(requirements) -> PresentationRef@1
+            -> Render@1(delivery) -> JSON metadata or a temporary redirect
 ```
 
-`GET /v1/play/{scheme}/{host}/{path...}` is the stable playback identifier.
-Core resolves the provider response and returns `307 Temporary Redirect` with
-`Cache-Control: no-store, private`:
+Core resolves resource metadata, selects a trusted presentation capability, and
+renders a response. It never proxies media bytes, runs ffmpeg, stores HLS
+segments, or owns playback sessions.
 
-- One `muxed` HTTP(S) source redirects directly without a media processor.
-- One `video` plus one `audio` source makes one idempotent request to the
-  provider's configured HTTP media processor, then redirects to its HLS VOD or
-  static DASH playback URL.
-- Core never exposes component URLs in its JSON response and never owns media
-  bytes, manifests, segments, or processor session state.
+## v0.2.0 surface
 
-The separate diagnostic/integration endpoint is `POST /v1/resolve`:
+- `POST /v2/present` returns playback metadata.
+- `GET /v2/play/{scheme}/{authority}/{path...}` preserves the target query and
+  returns a `307 Temporary Redirect` with `Cache-Control: no-store, private`.
+- `GET /health/live` proves only that the process/event loop is serving.
+- `GET /health/ready` is ready only after trusted configuration and required RPC
+  handshakes succeed.
+- `GET /metrics` exports the bounded-label Prometheus contract.
 
-```http
-POST /v1/resolve
-Content-Type: application/json
+RSS, M3U, feed/item, provider manifests, universal JSONPath mapping, and the v1
+processor protocol are intentionally not part of v0.2.0.
 
-{"version":"1","url":"https://www.youtube.com/watch?v=dQw4w9WgXcQ"}
+## Deployment model
+
+Users provide only a resource and playback requirements. Operators separately
+install trusted capability artifacts and bind implementations:
+
+- Resolve is a dedicated yt-dlp HTTP wrapper adapter in Core.
+- Direct Present may return a proven headerless single source.
+- Seekable HLS is a separately deployed Present RPC v2 service. That service
+  owns source fetching, ffmpeg supervision, persistent segment availability,
+  expiry, cleanup, and media egress.
+- Render projects the selected presentation into JSON or a safe redirect.
+
+An RPC handshake only proves that the running artifact matches the local trusted
+descriptor and allowlisted conformance record. It cannot create capabilities or
+strengthen guarantees.
+
+## Quick start
+
+1. Obtain a `stream-prism-trust/1` artifact bundle from the implementation
+   publisher and verify its artifact and conformance-record digests.
+2. Copy [`examples/deployment/stream-prism-v2.yaml`](examples/deployment/stream-prism-v2.yaml),
+   replace every `REPLACE_WITH_*` value, and set `PRESENTER_TOKEN`.
+3. Validate the exact deployment before serving:
+
+```sh
+stream-prism validate --config /etc/stream-prism/deployment.yaml
 ```
+
+4. Start Core with `--config` or `STREAM_PRISM_CONFIG`:
+
+```sh
+STREAM_PRISM_CONFIG=/etc/stream-prism/deployment.yaml stream-prism
+```
+
+The minimal [`compose.yaml`](compose.yaml) mounts both deployment policy and the
+separate trust bundle read-only. It intentionally does not bundle a production
+resolver wrapper or HLS presenter:
+
+```sh
+PRESENTER_TOKEN='replace-me' docker compose up -d
+curl --fail http://127.0.0.1:8080/health/live
+curl --fail http://127.0.0.1:8080/health/ready
+```
+
+Readiness fails closed until the configured wrapper/presenter endpoints and
+trusted identities are available.
+
+## Present a resource
+
+Use a named operator preset:
+
+```sh
+curl --fail-with-body http://127.0.0.1:8080/v2/present \
+  -H 'Content-Type: application/json' \
+  --data '{
+    "resource":{"url":"https://www.youtube.com/watch?v=dQw4w9WgXcQ"},
+    "preset":"media-server"
+  }'
+```
+
+Or use the closed inline requirement shape:
 
 ```json
-{"version":"1","playback_url":"https://cdn.example/video.mp4"}
+{
+  "resource": {"url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"},
+  "requirements": {
+    "accepted_media_types": ["application/vnd.apple.mpegurl"],
+    "finite": "required",
+    "random_access": "required",
+    "reconnect": "required",
+    "minimum_lifetime_seconds": 3600
+  }
+}
 ```
 
-The unversioned `/resolve/*`, `/resolve?url=...`, and their `?format=json`
-variants were intentionally removed before 1.0 and return 404. Regenerate
-existing `.strm`, RSS, and M3U output once to adopt `/v1/play`.
+`preset` and `requirements` are mutually exclusive. Omitting both uses
+`default_play_preset`. Successful metadata contains `url`, `media_type`,
+`expires_at`, and the proven `guarantees`; errors use RFC 9457
+`application/problem+json` with stable codes.
 
-### Split video/audio processing
+## `.strm` playback and migration
 
-Every manifest must explicitly declare `response_mapping.stream`; Core does
-not guess raw strings, `$.url`, or `$.entries[0].url`. The shipped YouTube
-manifest stays direct-only so a default deployment does not require a
-processor. To opt into `bestvideo+bestaudio`, start from
-[`examples/providers/youtube-composite.yaml`](examples/providers/youtube-composite.yaml).
+A v0.2 `.strm` file contains the stable Core URL, not an implementation or HLS
+session URL:
 
-The processor is a separate deployable HTTP service. StreamPrism retries
-transport disconnects and HTTP 429/502/503/504 only before replying to the
-client, with a bounded attempt count and the same `Idempotency-Key`. A plain
-live mux stream is not sufficient for arbitrary seeking: the processor must
-publish a reconnect-safe HLS VOD playlist or static DASH MPD with stable
-segments and a documented lifetime. See
-[`docs/media-processor-protocol.md`](docs/media-processor-protocol.md).
+```text
+http://127.0.0.1:8080/v2/play/https/www.youtube.com/watch?v=dQw4w9WgXcQ
+```
 
-Processor endpoints and credentials are trusted deployment configuration, not
-request parameters. Logs include hosts and status/attempt metadata only; they
-must not contain signed URL query strings, cookies, authorization headers, or
-processor secrets. Expose these unauthenticated endpoints only on a private
-LAN/VPN or behind an authenticated reverse proxy.
+To migrate an existing library while retaining backups:
 
-Emby for Kodi Next Gen is the intended manual compatibility handoff, but Emby
-and Kodi are not installed or claimed by the automated Core acceptance suite.
+```sh
+find /path/to/library -type f -name '*.strm' \
+  -exec sed -i.bak 's#/v1/play/#/v2/play/#g' {} +
+```
 
-## Roadmap
+Review the changed files, then remove the `.bak` copies only after playback is
+confirmed. RSS/M3U output must be regenerated by another application because
+those routes are removed rather than aliased.
 
-The following features are planned but not yet implemented (as of v0.1.0):
+## Operations
 
-- **WebDAV Virtual Filesystem (VFS)**: Mount virtual directories of `.strm` stream files, `.nfo` metadata sheets, and poster images into Jellyfin/Emby/Kodi (see [SPECS §6](SPECS.md#6-webdav-virtual-filesystem-vfs) for the design).
-- **Media processor service**: A separately deployed ffmpeg or ffmpeg-over-ip adapter that implements the documented HLS VOD/static DASH contract. Core deliberately does not bundle it.
-- **Built-in Response Cache**: In-memory TTL cache + ETag/304 support to reduce redundant provider calls (future direction beyond v0.1.0 scope).
+`/metrics` exposes only bounded trusted implementation IDs and stable enum
+labels:
 
-### Known Limitations
+- `stream_prism_requests_total`
+- `stream_prism_request_duration_seconds`
+- `stream_prism_retries_total`
+- `stream_prism_overload_total`
+- `stream_prism_contract_violations_total`
+- `stream_prism_inflight`
+- `stream_prism_queue_depth`
+- `stream_prism_circuit_state`
+- `stream_prism_quarantined`
 
-- No response cache — every feed refresh re-runs the provider. Suited for single-user / low-subscriber self-hosting; for multi-subscriber deployments, place a caching reverse proxy (nginx/varnish) in front.
-- No built-in metrics endpoint.
-- Single-instance design; horizontal scale-out requires manual deployment setup.
+URLs, queries, headers, request IDs, auth scopes, bodies, locators, and secrets
+must never be metric labels. Precise configuration failures are emitted only to
+the validation command/operator logs; unauthenticated readiness stays generic.
 
-## Technical Specifications
+## Architecture and contracts
 
-For details on the architecture design, plugin schema definitions, and internal routing structures, see [SPECS.md](SPECS.md).
+- [Technical specification](SPECS.md)
+- [Capability architecture RFC](docs/capability-architecture-rfc.md)
+- [Frozen v2 schemas and fixtures](schemas/v2/README.md)
+- [Present RPC v1 supersession notice](docs/media-processor-protocol.md)
+- [v0.2.0 breaking release notes](docs/releases/v0.2.0.md)
+
+The repository's reference HLS presenter is release-test infrastructure only.
+Every release candidate and main SHA must pass five-target packaging plus the
+real split-A/V, ffmpeg, allowlisted-record, and two-pass Core HLS/307 preflight
+before the immutable `v0.2.0` tag may be published.

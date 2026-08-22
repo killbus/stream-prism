@@ -1,0 +1,230 @@
+name: Release Preflight
+
+on:
+  push:
+    branches:
+      - main
+      - release-candidate/**
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-preflight-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type == 'branch' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  RELEASE_VERSION: 0.2.0
+
+jobs:
+  sha-and-history-gate:
+    name: Exact SHA and candidate history
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+      - name: Assert immutable event input
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          if [[ "$GITHUB_REF_NAME" == release-candidate/* ]]; then
+            [[ "$GITHUB_REF_NAME" =~ ^release-candidate/v0\.2\.0-[1-9][0-9]*$ ]]
+            git fetch --no-tags origin main
+            git merge-base --is-ancestor origin/main "$GITHUB_SHA"
+          fi
+
+  package:
+    name: Package ${{ matrix.target }}
+    needs: sha-and-history-gate
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-24.04
+            binary: target/x86_64-unknown-linux-gnu/release/stream-prism
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-24.04-arm
+            binary: target/aarch64-unknown-linux-gnu/release/stream-prism
+          - target: x86_64-apple-darwin
+            runner: macos-15-intel
+            binary: target/x86_64-apple-darwin/release/stream-prism
+          - target: aarch64-apple-darwin
+            runner: macos-15
+            binary: target/aarch64-apple-darwin/release/stream-prism
+          - target: x86_64-pc-windows-msvc
+            runner: windows-2022
+            binary: target/x86_64-pc-windows-msvc/release/stream-prism.exe
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Assert checked-out event SHA
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: "1.96"
+          targets: ${{ matrix.target }}
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.13"
+      - uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c # v2
+        with:
+          key: release-${{ matrix.target }}
+      - name: Build locked release binary
+        shell: bash
+        run: cargo build --locked --release --target "${{ matrix.target }}"
+      - name: Create and verify deterministic target-qualified package
+        shell: bash
+        run: |
+          python3 scripts/release_artifacts.py create \
+            --binary '${{ matrix.binary }}' \
+            --target '${{ matrix.target }}' \
+            --version "$RELEASE_VERSION" \
+            --output-dir "$RUNNER_TEMP/release-assets"
+      - name: Retain package and checksum
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: preflight-package-${{ matrix.target }}-${{ github.sha }}
+          path: ${{ runner.temp }}/release-assets/*
+          if-no-files-found: error
+          retention-days: 14
+
+  hls-conformance:
+    name: Real HLS conformance and Core E2E
+    needs: [sha-and-history-gate, package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Assert checked-out event SHA
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.13"
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: "1.96"
+      - uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c # v2
+        with:
+          key: release-evidence-x86_64-unknown-linux-gnu
+      - name: Download all five preflighted packages
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: preflight-package-*-${{ github.sha }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/core-package
+      - name: Verify all packages and extract the Core package
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/release_artifacts.py verify-directory \
+            --directory "$RUNNER_TEMP/core-package" --version 0.2.0
+          cd "$RUNNER_TEMP/core-package"
+          mkdir -p "$RUNNER_TEMP/core"
+          tar -xzf stream-prism-v0.2.0-x86_64-unknown-linux-gnu.tar.gz -C "$RUNNER_TEMP/core"
+          test -x "$RUNNER_TEMP/core/stream-prism"
+      - name: Acquire SHA-256-pinned ffmpeg and ffprobe
+        shell: bash
+        run: |
+          python3 integration/hls-conformance/preflight.py acquire-tooling \
+            --lock integration/hls-conformance/ffmpeg.lock.json \
+            --cache "$RUNNER_TOOL_CACHE/stream-prism-ffmpeg"
+      - name: Build deterministic harness artifacts and media fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/stream-prism-hls"
+          evidence="$work/evidence"
+          tooling="$RUNNER_TOOL_CACHE/stream-prism-ffmpeg/n8.1.2-44-g7c533d0f86/bin"
+          mkdir -p "$evidence"
+          python3 integration/hls-conformance/preflight.py package \
+            --source integration/hls-conformance/reference_presenter.py \
+            --output "$evidence/reference-presenter.tar.gz" \
+            --suite-output "$work/conformance-suite.tar.gz"
+          python3 integration/hls-conformance/preflight.py generate-fixtures \
+            --work-root "$work" --ffmpeg "$tooling/ffmpeg"
+      - name: Stage 1 - direct real-media conformance
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/stream-prism-hls"
+          evidence="$work/evidence"
+          tooling="$RUNNER_TOOL_CACHE/stream-prism-ffmpeg/n8.1.2-44-g7c533d0f86/bin"
+          python3 integration/hls-conformance/preflight.py direct \
+            --candidate-sha "$GITHUB_SHA" \
+            --work-root "$work" \
+            --presenter integration/hls-conformance/reference_presenter.py \
+            --presenter-artifact "$evidence/reference-presenter.tar.gz" \
+            --suite-artifact "$work/conformance-suite.tar.gz" \
+            --ffmpeg "$tooling/ffmpeg" --ffprobe "$tooling/ffprobe" \
+            --ffmpeg-archive-sha256 2b5156f14340e2abf83888a925b9fd8bd17270368680b7a5107d8eb4c7169c57 \
+            --output "$evidence/conformance-report.json"
+      - name: Generate the allowlisted record with production digest code
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/stream-prism-hls"
+          evidence="$work/evidence"
+          cargo run --locked --manifest-path integration/hls-conformance/evidence/Cargo.toml -- \
+            --candidate-sha "$GITHUB_SHA" \
+            --core-artifact "$RUNNER_TEMP/core/stream-prism" \
+            --presenter-artifact "$evidence/reference-presenter.tar.gz" \
+            --suite-digest "sha256:$(sha256sum "$work/conformance-suite.tar.gz" | cut -d' ' -f1)" \
+            --report-digest "sha256:$(sha256sum "$evidence/conformance-report.json" | cut -d' ' -f1)" \
+            --service-origin http://127.0.0.1:18081 \
+            --core-origin http://127.0.0.1:18080 \
+            --output "$evidence"
+      - name: Stage 2 - run the packaged Core HLS and 307 flow twice
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/stream-prism-hls"
+          evidence="$work/evidence"
+          tooling="$RUNNER_TOOL_CACHE/stream-prism-ffmpeg/n8.1.2-44-g7c533d0f86/bin"
+          python3 integration/hls-conformance/preflight.py core-e2e \
+            --candidate-sha "$GITHUB_SHA" \
+            --work-root "$work" \
+            --presenter integration/hls-conformance/reference_presenter.py \
+            --presenter-artifact "$evidence/reference-presenter.tar.gz" \
+            --ffmpeg "$tooling/ffmpeg" --ffprobe "$tooling/ffprobe" \
+            --identity "$evidence/presenter-identity.json" \
+            --core-binary "$RUNNER_TEMP/core/stream-prism" \
+            --config "$evidence/deployment.yaml" \
+            --trusted-bundle "$evidence/trusted-capabilities.json" \
+            --record "$evidence/conformance-record.json" \
+            --report "$evidence/conformance-report.json" \
+            --release-assets-dir "$RUNNER_TEMP/core-package" \
+            --output "$evidence/preflight-summary.json"
+          python3 integration/hls-conformance/preflight.py seal-evidence \
+            --candidate-sha "$GITHUB_SHA" --directory "$evidence"
+      - name: Retain SHA-bound conformance evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: hls-conformance-${{ github.sha }}
+          path: ${{ runner.temp }}/stream-prism-hls/evidence
+          if-no-files-found: error
+          retention-days: 90
+
+  preflight-required:
+    name: Release preflight required
+    if: always()
+    needs: [sha-and-history-gate, package, hls-conformance]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require every package and both HLS stages
+        env:
+          SHA_GATE: ${{ needs.sha-and-history-gate.result }}
+          PACKAGE: ${{ needs.package.result }}
+          HLS: ${{ needs.hls-conformance.result }}
+        run: |
+          test "$SHA_GATE" = success
+          test "$PACKAGE" = success
+          test "$HLS" = success
