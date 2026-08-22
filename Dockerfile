@@ -25,15 +25,10 @@ WORKDIR /app
 COPY --from=builder /app/stream-prism /app/stream-prism
 
 # Default environment configuration
-ENV PROVIDERS_DIR=/app/providers \
-    RUST_LOG=info \
+ENV RUST_LOG=info \
     WEB_HOST=0.0.0.0 \
     WEB_PORT=8080
 
-# Create default providers folder structure
-RUN mkdir -p /app/providers
-
-VOLUME ["/app/providers"]
 EXPOSE 8080
 
 ENTRYPOINT ["dumb-init", "/app/stream-prism"]

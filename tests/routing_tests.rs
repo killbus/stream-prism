@@ -1,479 +1,453 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
 use axum::{
     body::Body,
-    extract::State,
     http::{header, Request, StatusCode},
-    routing::post,
-    Json, Router,
+    Router,
 };
+use chrono::{TimeZone, Utc};
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
-use std::sync::{
-    atomic::{AtomicUsize, Ordering},
-    Arc,
-};
 use tower::ServiceExt;
 
-use stream_prism::config::ProviderManifest;
-use stream_prism::provider::ProviderRegistry;
-use stream_prism::routes;
+use stream_prism::{
+    deployment::Readiness,
+    domain::{
+        Delivery, DeliveryRequirements, PresentationGuarantees, PresentationRequirements,
+        PresentationStableLifetime, PublicPresentation, ResourceRef,
+    },
+    routes::{self, ApiService},
+    service::{ServiceError, ServiceErrorKind},
+};
 
-fn setup_test_app() -> Router {
-    routes::app(Arc::new(ProviderRegistry::new()))
+#[derive(Clone, Debug)]
+struct RecordedCall {
+    url: String,
+    preset: String,
+    requirements: Option<PresentationRequirements>,
+    delivery: DeliveryRequirements,
 }
 
-async fn mock_provider(Json(request): Json<Value>) -> Json<Value> {
-    let stdout = if request["kind"] == "feed" {
-        serde_json::to_string(&json!({
-            "id": "channel",
-            "title": "Channel",
-            "description": "Test feed",
-            "author": "Creator",
-            "link": "https://media.test/channel",
-            "cover": "https://media.test/cover.jpg",
-            "entries": [{
-                "id": "episode",
-                "title": "Episode",
-                "description": "Test episode",
-                "timestamp": 1_700_000_000,
-                "duration": 60,
-                "url": "https://media.test/watch?v=episode",
-                "thumbnail": "https://media.test/thumb.jpg"
-            }]
-        }))
-        .unwrap()
-    } else {
-        "https://cdn.example/video.mp4?token=secret".to_string()
-    };
-
-    Json(json!({"exit_code": 0, "stdout": stdout, "stderr": ""}))
+struct MockService {
+    result: Result<Delivery, ServiceError>,
+    readiness: Readiness,
+    calls: Mutex<Vec<RecordedCall>>,
 }
 
-async fn setup_mock_provider_app() -> Router {
-    let provider_app = Router::new().route("/run", post(mock_provider));
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    tokio::spawn(async move {
-        let _ = axum::serve(listener, provider_app).await;
-    });
-
-    let yaml = r#"
-id: mock
-version: "1"
-endpoint: "http://placeholder"
-capabilities:
-  url_patterns: ["^https?://media\\.test/.*"]
-actions:
-  fetch_feed:
-    path: "/run"
-    method: "POST"
-    payload: { kind: "feed", target: "{{target_url}}" }
-  resolve_stream:
-    path: "/run"
-    method: "POST"
-    payload: { kind: "stream", target: "{{target_url}}" }
-response_mapping:
-  unpack_field: "$.stdout"
-  stream:
-    direct_url: "$"
-  feed:
-    id: "$.id"
-    title: "$.title"
-    description: "$.description"
-    author: "$.author"
-    link: "$.link"
-    cover_url: "$.cover"
-    items_path: "$.entries"
-  item:
-    id: "$.id"
-    title: "$.title"
-    description: "$.description"
-    pub_date: "$.timestamp"
-    duration: "$.duration"
-    original_url: "$.url"
-    thumbnail_url: "$.thumbnail"
-"#;
-    let mut manifest: ProviderManifest = serde_yaml::from_str(yaml).unwrap();
-    manifest.endpoint = format!("http://{address}");
-    let mut registry = ProviderRegistry::new();
-    registry.add_manifest(manifest).unwrap();
-    routes::app(Arc::new(registry))
-}
-
-async fn mock_split_provider() -> Json<Value> {
-    Json(json!({
-        "exit_code": 0,
-        "stdout": serde_json::to_string(&json!({
-            "requested_formats": [
-                {"url": "https://cdn.example/video", "mime_type": "video/mp4", "vcodec": "avc1"},
-                {"url": "https://cdn.example/audio", "mime_type": "audio/mp4", "acodec": "mp4a"}
-            ]
-        }))
-        .unwrap(),
-        "stderr": ""
-    }))
-}
-
-async fn mock_media_processor(
-    State(attempts): State<Arc<AtomicUsize>>,
-    Json(request): Json<Value>,
-) -> Json<Value> {
-    attempts.fetch_add(1, Ordering::SeqCst);
-    assert_eq!(request["version"], "1");
-    assert_eq!(request["operation"], "mux");
-    assert_eq!(request["sources"].as_array().unwrap().len(), 2);
-    Json(json!({
-        "version": "1",
-        "playback_url": "https://processor.example/session/master.m3u8",
-        "content_type": "application/vnd.apple.mpegurl",
-        "expires_at": "2026-08-21T19:30:00Z"
-    }))
-}
-
-async fn setup_composite_app(with_processor: bool) -> (Router, Arc<AtomicUsize>) {
-    let provider_app = Router::new().route("/run", post(mock_split_provider));
-    let provider_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let provider_address = provider_listener.local_addr().unwrap();
-    tokio::spawn(async move {
-        let _ = axum::serve(provider_listener, provider_app).await;
-    });
-
-    let attempts = Arc::new(AtomicUsize::new(0));
-    let processor_app = Router::new()
-        .route("/v1/process", post(mock_media_processor))
-        .with_state(attempts.clone());
-    let processor_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let processor_address = processor_listener.local_addr().unwrap();
-    tokio::spawn(async move {
-        let _ = axum::serve(processor_listener, processor_app).await;
-    });
-
-    let yaml = r#"
-id: composite
-version: "1"
-endpoint: "http://placeholder"
-capabilities: { url_patterns: ["^https?://split\\.test/.*"] }
-actions:
-  fetch_feed: { path: "/run", method: "POST", payload: {} }
-  resolve_stream: { path: "/run", method: "POST", payload: {} }
-media_processor:
-  endpoint: "http://processor-placeholder/v1/process"
-  output_profile: "hls_vod"
-  timeout_seconds: 1
-  max_attempts: 2
-response_mapping:
-  unpack_field: "$.stdout"
-  stream:
-    components:
-      - { role: video, url: "$.requested_formats[0].url", mime_type: "$.requested_formats[0].mime_type", codec: "$.requested_formats[0].vcodec" }
-      - { role: audio, url: "$.requested_formats[1].url", mime_type: "$.requested_formats[1].mime_type", codec: "$.requested_formats[1].acodec" }
-  feed:
-    { id: "$.id", title: "$.title", description: "$.description", author: "$.author", link: "$.link", cover_url: "$.cover", items_path: "$.entries" }
-  item:
-    { id: "$.id", title: "$.title", description: "$.description", pub_date: "$.timestamp", duration: "$.duration", original_url: "$.url", thumbnail_url: "$.thumbnail" }
-"#;
-    let mut manifest: ProviderManifest = serde_yaml::from_str(yaml).unwrap();
-    manifest.endpoint = format!("http://{provider_address}");
-    if let Some(processor) = manifest.media_processor.as_mut() {
-        processor.endpoint = format!("http://{processor_address}/v1/process");
+impl MockService {
+    fn success() -> Arc<Self> {
+        Arc::new(Self {
+            result: Ok(Delivery::MetadataJson(public_presentation())),
+            readiness: Readiness::Ready,
+            calls: Mutex::new(Vec::new()),
+        })
     }
-    if !with_processor {
-        manifest.media_processor = None;
+
+    fn failure(kind: ServiceErrorKind) -> Arc<Self> {
+        Arc::new(Self {
+            result: Err(ServiceError {
+                kind,
+                safe_detail: None,
+            }),
+            readiness: Readiness::Ready,
+            calls: Mutex::new(Vec::new()),
+        })
     }
-    let mut registry = ProviderRegistry::new();
-    registry.add_manifest(manifest).unwrap();
-    (routes::app(Arc::new(registry)), attempts)
+
+    fn not_ready() -> Arc<Self> {
+        Arc::new(Self {
+            result: Ok(Delivery::MetadataJson(public_presentation())),
+            readiness: Readiness::NotReady,
+            calls: Mutex::new(Vec::new()),
+        })
+    }
+
+    fn calls(&self) -> Vec<RecordedCall> {
+        self.calls.lock().expect("calls lock").clone()
+    }
+}
+
+#[async_trait]
+impl ApiService for MockService {
+    fn default_play_preset(&self) -> &str {
+        "media-server"
+    }
+
+    fn readiness(&self) -> Readiness {
+        self.readiness
+    }
+
+    fn metrics(&self) -> String {
+        "# TYPE stream_prism_requests_total counter\n".into()
+    }
+
+    async fn present(
+        &self,
+        resource: ResourceRef,
+        preset: String,
+        requirements: Option<PresentationRequirements>,
+        delivery: DeliveryRequirements,
+    ) -> Result<Delivery, ServiceError> {
+        self.calls.lock().expect("calls lock").push(RecordedCall {
+            url: resource.as_url().as_str().to_owned(),
+            preset,
+            requirements,
+            delivery,
+        });
+        match (&self.result, delivery) {
+            (Ok(Delivery::MetadataJson(value)), DeliveryRequirements::MetadataJson) => {
+                Ok(Delivery::MetadataJson(value.clone()))
+            }
+            (Ok(Delivery::MetadataJson(value)), DeliveryRequirements::TemporaryRedirect) => {
+                Ok(Delivery::TemporaryRedirect {
+                    url: value.url.clone(),
+                    status: 307,
+                    cache_control: "no-store, private".into(),
+                })
+            }
+            (Ok(value), _) => Ok(value.clone()),
+            (Err(error), _) => Err(error.clone()),
+        }
+    }
+}
+
+fn public_presentation() -> PublicPresentation {
+    let expires_at = Utc
+        .with_ymd_and_hms(2026, 8, 21, 20, 0, 0)
+        .single()
+        .expect("valid timestamp");
+    PublicPresentation {
+        url: "https://playback.example/session/master.m3u8".into(),
+        media_type: "application/vnd.apple.mpegurl".into(),
+        expires_at: Some(expires_at),
+        guarantees: PresentationGuarantees {
+            finite: true,
+            random_access: true,
+            reconnect: true,
+            stable_lifetime: PresentationStableLifetime::Until(expires_at),
+        },
+    }
+}
+
+fn test_app(service: Arc<MockService>) -> Router {
+    routes::app(service)
+}
+
+fn json_request(uri: &str, body: Value) -> Request<Body> {
+    Request::builder()
+        .method("POST")
+        .uri(uri)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            serde_json::to_vec(&body).expect("serialize body"),
+        ))
+        .expect("valid request")
+}
+
+async fn json_body(response: axum::response::Response) -> Value {
+    let bytes = response
+        .into_body()
+        .collect()
+        .await
+        .expect("collect body")
+        .to_bytes();
+    serde_json::from_slice(&bytes).expect("JSON response")
 }
 
 #[tokio::test]
-async fn feed_routes_require_a_url() {
-    let app = setup_test_app();
-    for uri in ["/feed/rss", "/feed/rss?url=", "/feed/m3u"] {
+async fn present_uses_default_preset_and_matches_frozen_response_shape() {
+    let service = MockService::success();
+    let response = test_app(service.clone())
+        .oneshot(json_request(
+            "/v2/present",
+            json!({"resource":{"url":"https://www.youtube.com/watch?v=example"}}),
+        ))
+        .await
+        .expect("route response");
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        json_body(response).await,
+        json!({
+            "url":"https://playback.example/session/master.m3u8",
+            "media_type":"application/vnd.apple.mpegurl",
+            "expires_at":"2026-08-21T20:00:00Z",
+            "guarantees":{
+                "finite":true,
+                "random_access":true,
+                "reconnect":true,
+                "stable_lifetime":{"until":"2026-08-21T20:00:00Z"}
+            }
+        })
+    );
+    let calls = service.calls();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].preset, "media-server");
+    assert!(calls[0].requirements.is_none());
+    assert_eq!(calls[0].delivery, DeliveryRequirements::MetadataJson);
+}
+
+#[tokio::test]
+async fn present_accepts_named_preset_or_inline_requirements() {
+    let service = MockService::success();
+    let app = test_app(service.clone());
+    let preset = json!({
+        "resource":{"url":"https://www.youtube.com/watch?v=example"},
+        "preset":"direct"
+    });
+    let inline = json!({
+        "resource":{"url":"https://www.youtube.com/watch?v=example"},
+        "requirements":{
+            "accepted_media_types":["video/mp4"],
+            "finite":"required",
+            "random_access":"any",
+            "reconnect":"required",
+            "minimum_lifetime_seconds":60
+        }
+    });
+    for body in [preset, inline] {
         let response = app
             .clone()
-            .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+            .oneshot(json_request("/v2/present", body))
             .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "URI: {uri}");
+            .expect("route response");
+        assert_eq!(response.status(), StatusCode::OK);
     }
+
+    let calls = service.calls();
+    assert_eq!(calls[0].preset, "direct");
+    assert!(calls[0].requirements.is_none());
+    assert_eq!(calls[1].preset, "media-server");
+    let requirements = calls[1].requirements.as_ref().expect("inline requirements");
+    assert_eq!(requirements.accepted_media_types, ["video/mp4"]);
+    assert_eq!(requirements.minimum_lifetime_seconds, 60);
 }
 
 #[tokio::test]
-async fn unversioned_resolve_contracts_are_removed() {
-    let app = setup_test_app();
-    for uri in [
-        "/resolve",
-        "/resolve?format=json",
-        "/resolve?url=https%3A%2F%2Fmedia.test%2Fwatch",
-        "/resolve/https/media.test/watch?v=episode",
-        "/resolve/https/media.test/watch?format=json",
-        "/resolve?url=https%3A%2F%2Fmedia.test%2Fwatch&format=json",
-    ] {
+async fn present_rejects_unknown_fields_mutual_exclusion_and_invalid_shapes() {
+    let app = test_app(MockService::success());
+    let cases = [
+        json!({"resource":{"url":"https://www.youtube.com/watch?v=x"},"unknown":true}),
+        json!({"resource":{"url":"https://www.youtube.com/watch?v=x","extra":true}}),
+        json!({
+            "resource":{"url":"https://www.youtube.com/watch?v=x"},
+            "preset":"media-server",
+            "requirements":{
+                "accepted_media_types":["video/mp4"],
+                "finite":"any","random_access":"any","reconnect":"any",
+                "minimum_lifetime_seconds":0
+            }
+        }),
+        json!({"resource":{"url":"file:///etc/passwd"}}),
+        json!({"resource":{"url":"https://www.youtube.com/watch?v=x"},"preset":"INVALID PRESET"}),
+    ];
+
+    for body in cases {
         let response = app
             .clone()
-            .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+            .oneshot(json_request("/v2/present", body))
             .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::NOT_FOUND, "URI: {uri}");
+            .expect("route response");
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            response.headers().get(header::CONTENT_TYPE).unwrap(),
+            "application/problem+json"
+        );
+        assert_eq!(json_body(response).await["code"], "invalid_request");
     }
 }
 
 #[tokio::test]
-async fn v1_play_reaches_provider_lookup() {
-    let response = setup_test_app()
+async fn play_preserves_raw_path_query_and_returns_private_307() {
+    let service = MockService::success();
+    let response = test_app(service.clone())
         .oneshot(
             Request::builder()
-                .uri("/v1/play/https/www.youtube.com/watch?v=abc&list=xyz")
+                .uri("/v2/play/https/example.com%3A8443/a%2Fb?id=1&id=2")
                 .body(Body::empty())
-                .unwrap(),
+                .expect("valid request"),
         )
         .await
-        .unwrap();
+        .expect("route response");
 
-    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
-}
-
-#[tokio::test]
-async fn v1_play_rejects_invalid_target() {
-    let app = setup_test_app();
-    for uri in [
-        "/v1/play/ftp/example.com/file",
-        "/v1/play/https//file",
-        "/v1/play/https/user%40example.com/file",
-        "/v1/play/https/example.com:bad/file",
-        "/v1/play/https/example%ZZ.com/file",
-        "/v1/play/https/example.com/%ZZ",
-    ] {
-        let response = app
-            .clone()
-            .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "URI: {uri}");
-    }
-}
-
-#[tokio::test]
-async fn v1_resolve_validates_version_and_url() {
-    let app = setup_test_app();
-    for body in [
-        json!({"version": "2", "url": "https://media.test/watch"}),
-        json!({"version": "1", "url": "file:///etc/passwd"}),
-        json!({"version": "1", "url": "https://user:secret@media.test/watch"}),
-    ] {
-        let response = app
-            .clone()
-            .oneshot(
-                Request::post("/v1/resolve")
-                    .header(header::CONTENT_TYPE, "application/json")
-                    .body(Body::from(body.to_string()))
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-    }
-}
-
-#[tokio::test]
-async fn direct_playback_redirects_and_json_exposes_only_final_url() {
-    let app = setup_mock_provider_app().await;
-    let response = app
-        .clone()
-        .oneshot(
-            Request::get("/v1/play/https/media.test/watch?v=episode")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
     assert_eq!(response.status(), StatusCode::TEMPORARY_REDIRECT);
     assert_eq!(
         response.headers().get(header::LOCATION).unwrap(),
-        "https://cdn.example/video.mp4?token=secret"
+        "https://playback.example/session/master.m3u8"
     );
     assert_eq!(
         response.headers().get(header::CACHE_CONTROL).unwrap(),
         "no-store, private"
     );
-
-    let response = app
-        .oneshot(
-            Request::post("/v1/resolve")
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(
-                    json!({"version": "1", "url": "https://media.test/watch?v=episode"})
-                        .to_string(),
-                ))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    let bytes = response.into_body().collect().await.unwrap().to_bytes();
-    let body: Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(
-        body,
-        json!({
-            "version": "1",
-            "playback_url": "https://cdn.example/video.mp4?token=secret"
-        })
-    );
+    let calls = service.calls();
+    assert_eq!(calls[0].url, "https://example.com:8443/a%2Fb?id=1&id=2");
+    assert_eq!(calls[0].preset, "media-server");
+    assert_eq!(calls[0].delivery, DeliveryRequirements::TemporaryRedirect);
 }
 
 #[tokio::test]
-async fn composite_playback_invokes_one_processor_and_redirects() {
-    let (app, attempts) = setup_composite_app(true).await;
-    let response = app
-        .oneshot(
-            Request::get("/v1/play/https/split.test/watch?v=episode")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-
-    assert_eq!(response.status(), StatusCode::TEMPORARY_REDIRECT);
-    assert_eq!(
-        response.headers().get(header::LOCATION).unwrap(),
-        "https://processor.example/session/master.m3u8"
-    );
-    assert_eq!(attempts.load(Ordering::SeqCst), 1);
-}
-
-#[tokio::test]
-async fn composite_json_returns_only_final_playback_url() {
-    let (app, attempts) = setup_composite_app(true).await;
-    let response = app
-        .oneshot(
-            Request::post("/v1/resolve")
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(
-                    json!({"version": "1", "url": "https://split.test/watch?v=episode"})
-                        .to_string(),
-                ))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-
-    assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(attempts.load(Ordering::SeqCst), 1);
-    let bytes = response.into_body().collect().await.unwrap().to_bytes();
-    let body: Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(
-        body,
-        json!({
-            "version": "1",
-            "playback_url": "https://processor.example/session/master.m3u8"
-        })
-    );
-    assert!(!body.to_string().contains("cdn.example"));
-}
-
-#[tokio::test]
-async fn composite_without_processor_returns_safe_bad_gateway() {
-    let (app, attempts) = setup_composite_app(false).await;
-    let response = app
-        .oneshot(
-            Request::get("/v1/play/https/split.test/watch?v=episode")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-
-    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
-    assert_eq!(attempts.load(Ordering::SeqCst), 0);
-    let bytes = response.into_body().collect().await.unwrap().to_bytes();
-    let body = String::from_utf8(bytes.to_vec()).unwrap();
-    assert_eq!(body, "Media resolution failed");
-    assert!(!body.contains("cdn.example"));
-}
-
-#[tokio::test]
-async fn rss_and_m3u_emit_only_v1_play_urls() {
-    let app = setup_mock_provider_app().await;
+async fn play_rejects_invalid_or_disallowed_targets() {
+    let app = test_app(MockService::success());
     for uri in [
-        "/feed/rss?url=https://media.test/channel",
-        "/feed/m3u?url=https://media.test/channel",
+        "/v2/play/ftp/example.com/file",
+        "/v2/play/https//file",
+        "/v2/play/https/user%40example.com/file",
+        "/v2/play/https/example.com:bad/file",
+        "/v2/play/https/example.com/%ZZ",
     ] {
         let response = app
             .clone()
             .oneshot(
-                Request::get(uri)
-                    .header(header::HOST, "stream-prism.test")
+                Request::builder()
+                    .uri(uri)
+                    .body(Body::empty())
+                    .expect("valid request"),
+            )
+            .await
+            .expect("route response");
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "URI: {uri}");
+        assert_eq!(json_body(response).await["code"], "invalid_request");
+    }
+}
+
+#[tokio::test]
+async fn all_service_errors_use_the_frozen_problem_contract() {
+    let cases = [
+        (ServiceErrorKind::InvalidRequest, 400, "invalid_request"),
+        (
+            ServiceErrorKind::ResourceNotSupported,
+            404,
+            "resource_not_supported",
+        ),
+        (
+            ServiceErrorKind::RequirementsUnsatisfied,
+            422,
+            "requirements_unsatisfied",
+        ),
+        (
+            ServiceErrorKind::UpstreamUnauthorized,
+            502,
+            "upstream_unauthorized",
+        ),
+        (ServiceErrorKind::UpstreamFailure, 502, "upstream_failure"),
+        (
+            ServiceErrorKind::ImplementationContractViolation,
+            502,
+            "implementation_contract_violation",
+        ),
+        (
+            ServiceErrorKind::TemporarilyUnavailable,
+            503,
+            "temporarily_unavailable",
+        ),
+        (
+            ServiceErrorKind::DeploymentNotReady,
+            503,
+            "deployment_not_ready",
+        ),
+        (ServiceErrorKind::DeadlineExceeded, 504, "deadline_exceeded"),
+    ];
+    for (kind, status, code) in cases {
+        let response = test_app(MockService::failure(kind))
+            .oneshot(json_request(
+                "/v2/present",
+                json!({"resource":{"url":"https://www.youtube.com/watch?v=x"}}),
+            ))
+            .await
+            .expect("route response");
+        assert_eq!(response.status().as_u16(), status);
+        assert_eq!(
+            response.headers().get(header::CONTENT_TYPE).unwrap(),
+            "application/problem+json"
+        );
+        let body = json_body(response).await;
+        assert_eq!(body["code"], code);
+        assert_eq!(body["type"], format!("urn:stream-prism:problem:{code}"));
+    }
+}
+
+#[tokio::test]
+async fn health_and_metrics_expose_only_the_v2_operational_surface() {
+    let app = test_app(MockService::success());
+    let live = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/health/live")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(live.status(), StatusCode::OK);
+    assert_eq!(json_body(live).await, json!({"status":"live"}));
+
+    let ready = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/health/ready")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ready.status(), StatusCode::OK);
+    assert_eq!(json_body(ready).await, json!({"status":"ready"}));
+
+    let metrics = app
+        .oneshot(
+            Request::builder()
+                .uri("/metrics")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(metrics.status(), StatusCode::OK);
+    assert_eq!(
+        metrics.headers().get(header::CONTENT_TYPE).unwrap(),
+        "text/plain; version=0.0.4; charset=utf-8"
+    );
+
+    let not_ready = test_app(MockService::not_ready())
+        .oneshot(
+            Request::builder()
+                .uri("/health/ready")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(not_ready.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(json_body(not_ready).await, json!({"status":"not_ready"}));
+}
+
+#[tokio::test]
+async fn every_legacy_route_is_unregistered() {
+    let app = test_app(MockService::success());
+    for (method, uri) in [
+        ("GET", "/health"),
+        ("GET", "/feed/rss?url=https://example.com"),
+        ("GET", "/feed/m3u?url=https://example.com"),
+        ("GET", "/v1/play/https/example.com/file"),
+        ("POST", "/v1/resolve"),
+        ("GET", "/resolve"),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(uri)
                     .body(Body::empty())
                     .unwrap(),
             )
             .await
             .unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-        let bytes = response.into_body().collect().await.unwrap().to_bytes();
-        let body = String::from_utf8(bytes.to_vec()).unwrap();
-        assert!(body.contains("http://stream-prism.test/v1/play/https/media.test/watch?v=episode"));
-        assert!(!body.contains("/resolve"));
-    }
-}
-
-#[test]
-fn youtube_default_remains_direct_and_processor_independent() {
-    let mut registry = ProviderRegistry::new();
-    registry.load_from_dir("./providers").unwrap();
-
-    let target_url = "https://www.youtube.com/watch?v=dngiI-xU5Z8";
-    let provider = registry
-        .find_provider(target_url)
-        .expect("Should find youtube provider");
-    assert!(provider.media_processor.is_none());
-    assert_eq!(
-        provider.response_mapping.stream.direct_url.as_deref(),
-        Some("$")
-    );
-
-    let mut resolve_payload = provider.actions.resolve_stream.payload.clone();
-    ProviderRegistry::interpolate_value(&mut resolve_payload, target_url);
-    let args: Vec<&str> = resolve_payload["args"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|value| value.as_str().unwrap())
-        .collect();
-    assert_eq!(
-        args,
-        [
-            "--cookies",
-            "/data/yt.txt",
-            "-g",
-            "-f",
-            "best[ext=mp4]/best",
-            target_url,
-        ]
-    );
-}
-
-#[tokio::test]
-async fn health_endpoint_is_available() {
-    let response = setup_test_app()
-        .oneshot(Request::get("/health").body(Body::empty()).unwrap())
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-}
-
-#[tokio::test]
-async fn feed_routes_reject_non_http_urls() {
-    let app = setup_test_app();
-    for uri in [
-        "/feed/rss?url=file:///etc/passwd",
-        "/feed/m3u?url=ftp://malicious.test/file",
-    ] {
-        let response = app
-            .clone()
-            .oneshot(Request::get(uri).body(Body::empty()).unwrap())
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "URI: {uri}");
     }
 }
