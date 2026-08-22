@@ -219,6 +219,32 @@ Rule references: GOV-09, GOV-10, GOV-11
   verdict with the same transient evidence; the coordinator automatically
   resumed the same fresh audit goal, delivery identity, scope, and 19-row
   acceptance set, and no verdict was inferred from the failed transport.
+- Recovery-audit retry: the final v2 auditor's first attempt likewise ended
+  before verdict with rate-limit and stream-disconnect evidence; the same fresh
+  audit goal, committed tree, 19-row matrix, and evidence standard resumed
+  automatically without a user question or inferred verdict.
+- Post-archive deterministic failure: after Trellis moved this task into the
+  archive, the committed validator failed because its task-evidence paths were
+  fixed to the active-task directory. This was classified as a local validator
+  defect, not retried as transport failure. The validator now selects the
+  active task when present or the unique archived task with the same slug, and
+  safely remaps retained active-task manifest references without weakening
+  repository-containment or evidence checks.
+- Recovery verification: independent quality review required no further edits;
+  archived validation, active-path simulation, unique-archive remapping,
+  missing/ambiguous-root rejection, repository-containment rejection, 7+7
+  manifest validation, Ruff, and diff checks passed. Corrected validator
+  SHA-256: `28b3f9dedd7ec3a7954e7a79691f3f6ebb45d41f2a2f60ba56adf8c510b4008a`.
+- Archive commit-scope defect: the Trellis archive auto-commit also staged two
+  pre-existing untracked research files from the older capability-release task.
+  They are unrelated to this goal. Recovery removes them from Git history and
+  restores them as untracked workspace files without changing or deleting
+  their contents; the final audit must inspect the rewritten commit boundary.
+- Executable-mode defect: post-rewrite Ruff exposed that the validator's Git
+  mode was `100644` even though the pre-commit working copy had been executable;
+  repository `core.filemode=false` had hidden the mismatch. Recovery records
+  mode `100755` explicitly in the index and requires verification from the
+  committed tree rather than the mutable working-copy mode.
 - Provider request ID: not exposed to this child.
 - Backoff basis and resume time: managed by the parent runtime; no exhausted
   attempt window was reported to this child.
@@ -234,40 +260,45 @@ Rule references: GOV-09, GOV-10, GOV-11
 Rule reference: GOV-13
 
 - Goal ID: `first-principles-delivery-governance-v1`
-- Audited delivery identity: 32-file staged-set SHA-256
-  `b0b9f42471c86da29a0a22aeee5ba91fde4894acee0f7eda8e893e0e7765a39b`;
-  stable 31-file payload SHA-256
-  `87d7927e2593169fa34d695e7e4ca0a1b287680ebcbebac11a12f399c8f5a8dd`;
-  pre-serialization evidence-carrier SHA-256
-  `dce6de4b65d2b0fed9cfad5a1d729a3345e44c6f06c6e8d8056dbfe8f833f841`.
+- Audited delivery identity: HEAD
+  `3c0d8555284170188933790ab2ae6fdbd057409b`; tree
+  `29dc3843d89fd99fb85ced8aef42b9ff58a7c3da`; work commit
+  `4a04a5f75add7bb37ee37a6b9b2465655b98780c`; archive commit
+  `9fa970be50d5f1ed7ef89d95c80a3d22faa15da0`; pre-serialization
+  evidence-carrier SHA-256
+  `cde283dfa11194336bcb89b883a9f80dbf0a10717bea279215b2710beffa86d5`.
 - Auditor identity: fresh read-only native agent
-  `governance_completion_audit_fresh` under the unchanged goal ID.
+  `governance_recovery_completion_audit_v2` under the unchanged goal ID.
+- Supersession note: this fresh recovery audit re-evaluated all 19 rows against
+  the corrected committed tree and supersedes the earlier pre-archive audit.
 
 | Requirement or constraint ID | Authoritative source | Current evidence | Evidence identity | Status | Auditor rationale |
 | --- | --- | --- | --- | --- | --- |
-| R1 | `prd.md` R1 | GOV-02, Goal Record, design, and surface research | Canonical `f63a130b...e946e20`; audited carrier `dce6de4b...33f841`; PRD `ddb00467...55b4b` | PROVEN | Framing begins from facts and separates facts, assumptions, decisions, evidence, and non-goals. |
-| R2 | `prd.md` R2 | GOV-03, complete boundary ledger, TLS fixture, tracked quality contract | Canonical; audited carrier; TLS fixture `9a6df868...746aa` | PROVEN | All required boundaries and forbidden inferences are explicit; build evidence cannot authorize product TLS semantics. |
+| R1 | `prd.md` R1 | GOV-02, Goal Record, design, and surface research | Canonical `f63a130b9b73d805b4f2a7852350138d157618d2a74f5d0bff72e1ac1e946e20`; PRD `ddb00467d22004e8e1938789a1633fbd0856cf14eceacaf8d499c40aa3d55b4b` | PROVEN | Framing begins from facts and separates facts, assumptions, decisions, evidence, and non-goals. |
+| R2 | `prd.md` R2 | GOV-03, complete boundary ledger, TLS fixture, tracked quality contract | Audited tree `29dc3843d89fd99fb85ced8aef42b9ff58a7c3da`; TLS fixture `9a6df8684d286f4741b2d37621fb86acf20a825a7895e2c99ed74ccb9be746aa` | PROVEN | All required boundaries and forbidden inferences are explicit; build evidence cannot authorize product TLS semantics. |
 | R3 | `prd.md` R3 | GOV-05/GOV-06, workflow, skill, role cards, bounded Chatroom records | Canonical; workflow `ce393a8e...710d6`; skill `6babef23...79d32`; cards `ddeca852...d65ca` and `34104251...ab3e` | PROVEN | All six roles have non-substitutable authority, output, Goal-mode, persistence, and termination semantics. |
 | R4 | `prd.md` R4 | GOV-04/GOV-05, two Chatroom rounds, decision record, live retry | Round 1 `5cbb6b3a...8e293`; round 2 `42ecbeef...21519`; audited carrier | PROVEN | Questions route by ownership; material judgment converges durably; provider turbulence is not escalated. |
 | R5 | `prd.md` R5 | GOV-07/GOV-08/GOV-13, transition table, gate template, negative scenarios, path gates | Canonical; template `5ef1589d...6a2e5`; audited carrier | PROVEN | Every phase names inputs, action, stop, recovery, evidence, identity, and distinct approval claims. |
 | R6 | `prd.md` R6 | GOV-09 through GOV-12, retry/recovery fixtures, retry journal, live same-goal continuation | Disconnect `fe6b9c8e...51cc8`; 429 `98fbcce6...717a`; 5xx `56fc85a3...48e3`; response loss `5e223c6a...926e`; deterministic CI `d22447eb...1331` | PROVEN | Transients automatically resume the same goal and may enter `WAIT_RETRY`; safe replay is required and deterministic faults are diagnosed. |
-| R7 | `prd.md` R7 | Canonical SOP, thin adapters/cards, template, worked example, fixtures, validator | Stable payload `87d7927e...a8dd`; validator `20cdd583...dd1f`; worked example `fc54a50b...f0c5` | PROVEN | Every requested reusable artifact and anti-pattern exists without a general DSL or upstream-default claim. |
+| R7 | `prd.md` R7 | Canonical SOP, thin adapters/cards, template, worked example, fixtures, corrected active/archive-aware validator | Validator `28b3f9de...4008a` mode `100755`; worked example `fc54a50b...f0c5`; audited tree `29dc3843...c3da` | PROVEN | The project-local MVP remains executable before and after archive without a general DSL or upstream-default claim. |
 | AC1 | `prd.md` AC1 | GOV-01/GOV-02 and Goal Record | Canonical; audited carrier | PROVEN | Observable triggers require decomposition and unsupported abstractions are forbidden. |
 | AC2 | `prd.md` AC2 | GOV-03, boundary ledger, TLS fixture, native-TLS/OpenSSL repository evidence | Canonical; TLS fixture `9a6df868...746aa` | PROVEN | ARM/OpenSSL remains a build/transport concern absent independent product evidence. |
 | AC3 | `prd.md` AC3 | GOV-05/GOV-06, workflow, skill, cards, Chatroom termination, persistent review | Canonical and audited adapter/card identities | PROVEN | Role triggers, authority, I/O, termination, and Goal-mode dispatch do not overlap. |
 | AC4 | `prd.md` AC4 | GOV-07/GOV-08, gate template, irreversible-gate fixture | Canonical; template; gate fixture `7063118a...44316` | PROVEN | Material transitions require explicit falsifiable verdicts bound to exact evidence. |
 | AC5 | `prd.md` AC5 | GOV-09/GOV-10, transient and replay fixtures, retry journal, live retry | Canonical and R6 fixture identities | PROVEN | Bounded-window retry, `WAIT_RETRY`, no denial/user escalation, safe replay, and diagnosis are enforced and exercised. |
-| AC6 | `prd.md` AC6 | GOV-13, template, auditor card, missing-column negative self-test, this audit | Canonical; template; auditor card; validator `20cdd583...dd1f` | PROVEN | Every original claim needs current evidence; partial green, intent, memory, and narrative are rejected. |
+| AC6 | `prd.md` AC6 | GOV-13, template, auditor card, corrected validator negative self-test, fresh 19-row audit | Canonical; template; auditor card; validator `28b3f9de...4008a` | PROVEN | Missing evidence identity fails validation, and every original claim is independently re-proven. |
 | AC7 | `prd.md` AC7 | Worked v0.2.0 reconstruction | Worked example `fc54a50b...f0c5` | PROVEN | The example separates evidence from testimony and retains the rejected TLS migration and equivalent recovery. |
 | AC8 | `prd.md` AC8 | GOV-01, simple-edit and ambiguous-architecture fixtures | Canonical; simple `9357ad2a...d1af`; ambiguous `648e27f1...8dc` | PROVEN | Local reversible work stays basic; observed material triggers activate only necessary governance. |
-| AC9 | `prd.md` AC9 | Sole-authority declaration, reference-only surfaces, topology validator | Canonical, workflow, skill, template, validator | PROVEN | GOV-01 through GOV-14 are defined only in the canonical contract. |
-| AC10 | `prd.md` AC10 | Twelve fixtures, scenario-validation record, validator positive/negative checks | Stable payload; scenario record `5d51ea67...5a31e`; validator `20cdd583...dd1f` | PROVEN | All required routes and additional boundary/replay cases include positive and evidence-removal cases. |
-| Scope guard | `implement.md` scope guard | Exact cached name set and overlap/scope inspection | Audited staged set `b0b9f424...5a39b`; plan `344464ab...e3490` | PROVEN | Only authorized governance surfaces and task evidence are staged; heavyweight checks were not run. |
-| Lightweight verification | `implement.md` steps 7-8 | Diff checks, GOV searches, validator, 7+7 manifest validation, Ruff | Audited staged set; validator `20cdd583...dd1f` | PROVEN | All prescribed lightweight checks passed for the audited identity. |
+| AC9 | `prd.md` AC9 | Sole-authority declaration, reference-only surfaces, corrected topology validator | Canonical, workflow, skill, template, validator `28b3f9de...4008a` | PROVEN | Only the canonical contract defines GOV-01 through GOV-14; archive resolution adds no policy copy. |
+| AC10 | `prd.md` AC10 | Twelve fixtures, scenario-validation record, corrected validator positive/negative checks | Scenario record `5d51ea67...5a31e`; validator `28b3f9de...4008a` | PROVEN | All required and additional boundary/replay scenarios retain positive and evidence-removal cases. |
+| Scope guard | `implement.md` scope guard | Rewritten three-commit boundary, clean tracked/index state, preserved untracked research | Work `4a04a5f75add7bb37ee37a6b9b2465655b98780c`; archive `9fa970be50d5f1ed7ef89d95c80a3d22faa15da0`; journal `3c0d8555284170188933790ab2ae6fdbd057409b`; preserved blobs `06ae020c135de49506e59ca7696646361f02c879` and `c5a821ff9cd2161827b3099b840fd18b7caae074` | PROVEN | No product/TLS/CI/release/bootstrap drift; accidentally staged older research was removed from history and preserved untracked. |
+| Lightweight verification | `implement.md` steps 7-8 | Post-archive validator, active/archive and failure simulations, diff checks, 7+7 manifests, Ruff | Validator `28b3f9de...4008a` mode `100755`; audited tree `29dc3843...c3da` | PROVEN | All prescribed lightweight checks pass from committed state; no heavyweight task ran. |
 
 - Missing or contradicted claims: none.
 - Final verdict: `CONTINUE` to completion.
-- Serialization note: this matrix is a faithful task-record copy of the fresh
-  read-only auditor's result. It changes only the evidence carrier after the
-  audit; the audited 31-file payload identity remains unchanged and requires a
-  final read-only serialization/scope check before commit.
+- Serialization note: this is a faithful copy of the fresh v2 auditor's
+  19-row committed-state result. Its fixup changes only the archive evidence
+  carrier and downstream commit identities; the work commit and all substantive
+  governance surfaces remain unchanged. The persistent reviewer must verify
+  this final serialization and rewritten history without causing another
+  self-referential evidence rewrite.
