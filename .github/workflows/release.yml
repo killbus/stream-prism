@@ -2,48 +2,153 @@ name: Release
 
 on:
   push:
-    tags: [v*]
+    tags:
+      - v0.2.0
+
+permissions:
+  contents: read
+  actions: read
 
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
-permissions:
-  contents: write
-
 jobs:
-  create-release:
-    runs-on: ubuntu-latest
-    outputs:
-      upload_url: ${{ steps.create.outputs.upload_url }}
+  release-gate:
+    name: Verify tag, main SHA, gates, and preflighted assets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
     steps:
-      - uses: actions/checkout@v6
-      - uses: taiki-e/create-gh-release-action@v1
-        id: create
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+          fetch-depth: 0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.13"
+      - name: Require annotated v0.2.0 on the exact remote main commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF_NAME" = v0.2.0
+          test "$(git cat-file -t "$GITHUB_REF_NAME")" = tag
+          tag_sha=$(git rev-parse "$GITHUB_REF_NAME^{commit}")
+          main_sha=$(git ls-remote origin refs/heads/main | cut -f1)
+          test "$tag_sha" = "$GITHUB_SHA"
+          test "$main_sha" = "$GITHUB_SHA"
+          cargo_version=$(sed -n '/^\[package\]/,/^\[/s/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -1)
+          test "$cargo_version" = 0.2.0
+          test "$GITHUB_REF_NAME" = "v${cargo_version}"
+          head_line=$(git for-each-ref --format='%(contents:subject)' "refs/tags/$GITHUB_REF_NAME")
+          test -n "$head_line"
+      - name: Require successful CI, Docker, and release preflight on main at this SHA
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 scripts/github_release_gate.py verify-runs \
+            --repository "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" \
+            --workflow ci.yml --workflow docker.yml --workflow release-preflight.yml \
+            --output "$RUNNER_TEMP/gate-runs.json"
+      - name: Download the five exact main-SHA preflight packages
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          python3 scripts/github_release_gate.py download-assets \
+            --repository "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" \
+            --workflow release-preflight.yml \
+            --name "preflight-package-x86_64-unknown-linux-gnu-${GITHUB_SHA}" \
+            --name "preflight-package-aarch64-unknown-linux-gnu-${GITHUB_SHA}" \
+            --name "preflight-package-x86_64-apple-darwin-${GITHUB_SHA}" \
+            --name "preflight-package-aarch64-apple-darwin-${GITHUB_SHA}" \
+            --name "preflight-package-x86_64-pc-windows-msvc-${GITHUB_SHA}" \
+            --output "$RUNNER_TEMP/release-assets"
+          python3 scripts/release_artifacts.py verify-directory \
+            --directory "$RUNNER_TEMP/release-assets" --version 0.2.0
+      - name: Carry verified bytes to publication jobs
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: verified-release-assets-${{ github.sha }}
+          path: ${{ runner.temp }}/release-assets/*
+          if-no-files-found: error
+          retention-days: 7
 
-  upload-binaries:
-    needs: create-release
-    strategy:
-      matrix:
-        include:
-          - target: x86_64-unknown-linux-gnu
-            os: ubuntu-latest
-          - target: aarch64-unknown-linux-gnu
-            os: ubuntu-latest
-          - target: x86_64-apple-darwin
-            os: macos-latest
-          - target: aarch64-apple-darwin
-            os: macos-latest
-          - target: x86_64-pc-windows-msvc
-            os: windows-latest
-    runs-on: ${{ matrix.os }}
+  create-draft:
+    name: Create or validate draft release
+    needs: release-gate
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v6
-      - uses: taiki-e/upload-rust-binary-action@v1
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Create draft without replacing an existing release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(head -n 1 docs/releases/v0.2.0.md)" = 'BREAKING: StreamPrism v0.2.0 replaces the provider gateway with a governed playback control plane.'
+          if gh release view "$GITHUB_REF_NAME" --json isDraft,tagName >/dev/null 2>&1; then
+            test "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft)" = true
+            test "$(gh release view "$GITHUB_REF_NAME" --json tagName --jq .tagName)" = "$GITHUB_REF_NAME"
+          else
+            gh release create "$GITHUB_REF_NAME" \
+              --draft --verify-tag --generate-notes --title "$GITHUB_REF_NAME" \
+              --notes-file docs/releases/v0.2.0.md
+          fi
+
+  upload-and-verify:
+    name: Upload and verify exactly ten draft assets
+    needs: [release-gate, create-draft]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
-          bin: stream-prism
-          target: ${{ matrix.target }}
-          archive: $bin-$tag
-          token: ${{ secrets.GITHUB_TOKEN }}
+          python-version: "3.13"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: verified-release-assets-${{ github.sha }}
+          path: ${{ runner.temp }}/release-assets
+      - name: Upload only to the existing draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft)" = true
+          python3 scripts/release_artifacts.py verify-directory --directory "$RUNNER_TEMP/release-assets"
+          gh release upload "$GITHUB_REF_NAME" "$RUNNER_TEMP"/release-assets/* --clobber
+      - name: Download and verify the release record before publication
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          verify="$RUNNER_TEMP/verify-release"
+          mkdir -p "$verify"
+          gh release download "$GITHUB_REF_NAME" --dir "$verify"
+          python3 scripts/release_artifacts.py verify-directory --directory "$verify"
+          test "$(find "$verify" -maxdepth 1 -type f -name '*.tar.gz' | wc -l)" -eq 4
+          test "$(find "$verify" -maxdepth 1 -type f -name '*.zip' | wc -l)" -eq 1
+          test "$(find "$verify" -maxdepth 1 -type f -name '*.sha256' | wc -l)" -eq 5
+          test "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft)" = true
+          first_line=$(gh release view "$GITHUB_REF_NAME" --json body --jq .body | head -n 1)
+          [[ "$first_line" == BREAKING:* ]]
+
+  publish:
+    name: Publish verified release
+    needs: upload-and-verify
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Make the verified draft public
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release edit "$GITHUB_REF_NAME" --draft=false
