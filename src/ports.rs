@@ -1,13 +1,15 @@
 use std::fmt;
 
 use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
 
 use crate::domain::{
     Delivery, DeliveryRequirements, DirectSourceMaterial, EffectSet, MediaAsset, PresentationRef,
     PresentationRequirements, RequestContext, ResourceRef, SourceLease, SourceLeaseMaterial,
 };
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Ord, PartialOrd, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum PortKind {
     Resolve,
     Present,
@@ -24,7 +26,8 @@ impl PortKind {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Ord, PartialOrd, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum PortErrorKind {
     InvalidInput,
     NotFound,
