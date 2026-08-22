@@ -1,0 +1,21 @@
+services:
+  stream-prism:
+    image: ghcr.io/killbus/stream-prism:v0.2.0
+    init: true
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      STREAM_PRISM_CONFIG: /etc/stream-prism/deployment.yaml
+      PRESENTER_TOKEN: ${PRESENTER_TOKEN:?set PRESENTER_TOKEN}
+      RUST_LOG: info
+      WEB_HOST: 0.0.0.0
+      WEB_PORT: "8080"
+    volumes:
+      - ./examples/deployment/stream-prism-v2.yaml:/etc/stream-prism/deployment.yaml:ro
+      - ./examples/deployment/trusted-capabilities.json:/etc/stream-prism/trusted-capabilities.json:ro
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--spider", "http://127.0.0.1:8080/health/ready"]
+      interval: 15s
+      timeout: 3s
+      retries: 4
