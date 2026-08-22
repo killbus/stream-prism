@@ -2,9 +2,14 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
+      - release-candidate/**
   pull_request:
     branches: [main]
+
+permissions:
+  contents: read
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -15,32 +20,56 @@ env:
 
 jobs:
   rust:
-    runs-on: ubuntu-latest
+    name: Rust 1.96 checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v6
-
-      - uses: dtolnay/rust-toolchain@v1
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Assert checked-out event SHA
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
         with:
           toolchain: "1.96"
           components: clippy, rustfmt
-
-      - uses: Swatinem/rust-cache@v2
-
+      - uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c # v2
       - run: cargo fmt --check
-      - run: cargo clippy --all-targets --all-features -- -D warnings
-      - run: cargo test
-      - uses: actions-rust-lang/audit@v1
+      - run: cargo clippy --locked --all-targets --all-features -- -D warnings
+      - run: cargo test --locked
+      - name: Audit locked dependencies
+        run: |
+          cargo install cargo-audit --version 0.22.0 --locked
+          cargo audit --file Cargo.lock
 
-  docker:
-    runs-on: ubuntu-latest
+  docker-smoke:
+    name: Docker smoke build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Assert checked-out event SHA
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4
+      - name: Build local image
+        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7
+        with:
+          context: .
+          load: true
+          push: false
+          tags: stream-prism:ci-${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
 
-      - uses: docker/setup-buildx-action@v4
-
-      - run: >
-          docker buildx build
-          --cache-from=type=gha
-          --cache-to=type=gha,mode=max
-          --load
-          .
+  ci-required:
+    name: CI required
+    if: always()
+    needs: [rust, docker-smoke]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require every CI job
+        env:
+          RUST_RESULT: ${{ needs.rust.result }}
+          DOCKER_RESULT: ${{ needs.docker-smoke.result }}
+        run: |
+          test "$RUST_RESULT" = success
+          test "$DOCKER_RESULT" = success
