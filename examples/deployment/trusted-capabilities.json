@@ -1,0 +1,3 @@
+{
+  "README": "Replace this file with a publisher-authenticated stream-prism-trust/1 bundle. This sentinel is deliberately invalid so startup fails closed."
+}

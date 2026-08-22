@@ -2,21 +2,68 @@ name: Docker
 
 on:
   push:
-    branches: [main]
-    tags: [v*]
+    branches:
+      - main
+      - release-candidate/**
+    tags:
+      - v0.2.0
+
+permissions:
+  contents: read
+  actions: read
 
 concurrency:
   group: docker-${{ github.ref }}
   cancel-in-progress: ${{ github.ref_type == 'branch' }}
 
+env:
+  GHCR_IMAGE: ghcr.io/${{ github.repository }}
+
 jobs:
+  sha-gate:
+    name: Exact SHA and tag gate
+    runs-on: ubuntu-24.04
+    outputs:
+      release: ${{ steps.gate.outputs.release }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+      - id: gate
+        name: Assert event SHA and release ancestry
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          if test "$GITHUB_REF_TYPE" = tag; then
+            test "$(git cat-file -t "$GITHUB_REF_NAME")" = tag
+            tag_sha=$(git rev-parse "$GITHUB_REF_NAME^{commit}")
+            main_sha=$(git ls-remote origin refs/heads/main | cut -f1)
+            test "$tag_sha" = "$GITHUB_SHA"
+            test "$main_sha" = "$GITHUB_SHA"
+            test "$GITHUB_REF_NAME" = v0.2.0
+            python3 scripts/github_release_gate.py verify-runs \
+              --repository "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" \
+              --workflow ci.yml --workflow docker.yml --workflow release-preflight.yml \
+              --output "$RUNNER_TEMP/tag-gate-runs.json"
+            echo 'release=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'release=false' >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
   build:
+    name: Build ${{ matrix.platform }}
+    needs: sha-gate
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
     strategy:
+      fail-fast: false
       matrix:
         include:
           - platform: linux/amd64
-            runner: ubuntu-latest
+            runner: ubuntu-24.04
             suffix: amd64
           - platform: linux/arm64
             runner: ubuntu-24.04-arm
@@ -24,160 +71,138 @@ jobs:
     permissions:
       contents: read
       packages: write
-
     steps:
-      - uses: actions/checkout@v6
-
-      - name: Log in to GHCR
-        uses: docker/login-action@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Assert checked-out event SHA
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Check Docker Hub credentials
-        id: check-dh
-        env:
-          USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-          PASSWORD: ${{ secrets.DOCKERHUB_PASSWORD }}
-        run: |
-          if [ -n "$USERNAME" ] && [ -n "$PASSWORD" ]; then
-            echo "available=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "available=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Log in to Docker Hub
-        uses: docker/login-action@v4
-        if: steps.check-dh.outputs.available == 'true'
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_PASSWORD }}
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Extract metadata for GHCR
-        uses: docker/metadata-action@v6
-        id: meta-ghcr
-        with:
-          images: ghcr.io/${{ github.repository }}
-          flavor: |
-            suffix=-${{ matrix.suffix }},onlatest=true
-          tags: |
-            type=sha,format=short,event=branch
-            type=semver,pattern={{version}},event=tag
-            type=semver,pattern={{major}}.{{minor}},event=tag
-            type=raw,value=latest,event=tag
-
-      - name: Extract metadata for Docker Hub
-        uses: docker/metadata-action@v6
-        id: meta-dh
-        if: steps.check-dh.outputs.available == 'true'
-        with:
-          images: ${{ secrets.DOCKERHUB_USERNAME }}/stream-prism
-          flavor: |
-            suffix=-${{ matrix.suffix }},onlatest=true
-          tags: |
-            type=sha,format=short,event=branch
-            type=semver,pattern={{version}},event=tag
-            type=semver,pattern={{major}}.{{minor}},event=tag
-            type=raw,value=latest,event=tag
-
-      - name: Build and push to GHCR
-        uses: docker/build-push-action@v7
-        id: build-ghcr
+      - uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4
+      - name: Build and push exact-SHA architecture image
+        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7
         with:
           context: .
           platforms: ${{ matrix.platform }}
           push: true
-          tags: ${{ steps.meta-ghcr.outputs.tags }}
-          labels: ${{ steps.meta-ghcr.outputs.labels }}
-          cache-from: type=registry,ref=ghcr.io/${{ github.repository }}:buildcache-${{ matrix.suffix }}
-          cache-to: type=registry,ref=ghcr.io/${{ github.repository }}:buildcache-${{ matrix.suffix }},mode=max
+          provenance: false
+          sbom: false
+          tags: ${{ env.GHCR_IMAGE }}:build-${{ github.sha }}-${{ matrix.suffix }}
+          labels: org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=registry,ref=${{ env.GHCR_IMAGE }}:buildcache-${{ matrix.suffix }}
+          cache-to: type=registry,ref=${{ env.GHCR_IMAGE }}:buildcache-${{ matrix.suffix }},mode=max
 
-      - name: Build and push to Docker Hub
-        uses: docker/build-push-action@v7
-        if: steps.check-dh.outputs.available == 'true'
-        with:
-          context: .
-          platforms: ${{ matrix.platform }}
-          push: true
-          tags: ${{ steps.meta-dh.outputs.tags }}
-          labels: ${{ steps.meta-dh.outputs.labels }}
-          cache-from: type=registry,ref=ghcr.io/${{ github.repository }}:buildcache-${{ matrix.suffix }}
-          cache-to: type=registry,ref=ghcr.io/${{ github.repository }}:buildcache-${{ matrix.suffix }},mode=max
-
-  merge:
-    runs-on: ubuntu-latest
-    needs: build
+  merge-and-verify:
+    name: Merge and verify OCI index
+    needs: [sha-gate, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
+      contents: read
       packages: write
-
     steps:
-      - name: Log in to GHCR
-        uses: docker/login-action@v4
+      - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Check Docker Hub credentials
-        id: check-dh
-        env:
-          USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-          PASSWORD: ${{ secrets.DOCKERHUB_PASSWORD }}
+      - uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4
+      - name: Create exact-SHA and release indexes
+        shell: bash
         run: |
-          if [ -n "$USERNAME" ] && [ -n "$PASSWORD" ]; then
-            echo "available=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "available=false" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          sources=(
+            "${GHCR_IMAGE}:build-${GITHUB_SHA}-amd64"
+            "${GHCR_IMAGE}:build-${GITHUB_SHA}-arm64"
+          )
+          docker buildx imagetools create -t "${GHCR_IMAGE}:sha-${GITHUB_SHA}" "${sources[@]}"
+          if test '${{ needs.sha-gate.outputs.release }}' = true; then
+            docker buildx imagetools create \
+              -t "${GHCR_IMAGE}:${GITHUB_REF_NAME}" \
+              -t "${GHCR_IMAGE}:latest" \
+              "${sources[@]}"
           fi
-
+      - name: Verify GHCR runtime platforms and release digest
+        shell: bash
+        run: |
+          set -euo pipefail
+          verify_index() {
+            local image=$1
+            local raw
+            raw=$(docker buildx imagetools inspect --raw "$image")
+            test "$(jq -r '[.manifests[] | select(.platform.os != "unknown") | (.platform.os + "/" + .platform.architecture)] | sort | join("\n")' <<<"$raw")" = $'linux/amd64\nlinux/arm64'
+            test "$(jq '[.manifests[] | select(.platform.os != "unknown")] | length' <<<"$raw")" -eq 2
+          }
+          verify_index "${GHCR_IMAGE}:sha-${GITHUB_SHA}"
+          if test '${{ needs.sha-gate.outputs.release }}' = true; then
+            verify_index "${GHCR_IMAGE}:${GITHUB_REF_NAME}"
+            verify_index "${GHCR_IMAGE}:latest"
+            tag_digest=$(docker buildx imagetools inspect "${GHCR_IMAGE}:${GITHUB_REF_NAME}" | awk '/^Digest:/ {print $2}')
+            latest_digest=$(docker buildx imagetools inspect "${GHCR_IMAGE}:latest" | awk '/^Digest:/ {print $2}')
+            test -n "$tag_digest"
+            test "$tag_digest" = "$latest_digest"
+            {
+              echo '### GHCR release index'
+              echo "- tag: ${GITHUB_REF_NAME}"
+              echo "- digest: ${tag_digest}"
+              echo '- platforms: linux/amd64, linux/arm64'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - id: docker-hub
+        name: Check Docker Hub credential pair
+        if: needs.sha-gate.outputs.release == 'true'
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_PASSWORD: ${{ secrets.DOCKERHUB_PASSWORD }}
+        shell: bash
+        run: |
+          if test -n "$DOCKERHUB_USERNAME" && test -n "$DOCKERHUB_PASSWORD"; then
+            echo 'available=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'available=false' >> "$GITHUB_OUTPUT"
+            echo 'Docker Hub publication skipped: the complete credential pair was not configured.' >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Log in to Docker Hub
-        uses: docker/login-action@v4
-        if: steps.check-dh.outputs.available == 'true'
+        if: steps.docker-hub.outputs.available == 'true'
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_PASSWORD }}
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Extract metadata for GHCR
-        uses: docker/metadata-action@v6
-        id: meta-ghcr
-        with:
-          images: ghcr.io/${{ github.repository }}
-          tags: |
-            type=sha,format=short,event=branch
-            type=semver,pattern={{version}},event=tag
-            type=semver,pattern={{major}}.{{minor}},event=tag
-            type=raw,value=latest,event=tag
-
-      - name: Extract metadata for Docker Hub
-        uses: docker/metadata-action@v6
-        id: meta-dh
-        if: steps.check-dh.outputs.available == 'true'
-        with:
-          images: ${{ secrets.DOCKERHUB_USERNAME }}/stream-prism
-          tags: |
-            type=sha,format=short,event=branch
-            type=semver,pattern={{version}},event=tag
-            type=semver,pattern={{major}}.{{minor}},event=tag
-            type=raw,value=latest,event=tag
-
-      - name: Create and push multi-arch GHCR images
+      - name: Copy and verify the exact GHCR release index on Docker Hub
+        if: steps.docker-hub.outputs.available == 'true'
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+        shell: bash
         run: |
-          echo "${{ steps.meta-ghcr.outputs.tags }}" | while read -r tag; do
-            [ -z "$tag" ] && continue
-            docker buildx imagetools create -t "$tag" "${tag}-amd64" "${tag}-arm64"
-          done
+          set -euo pipefail
+          source_image="${GHCR_IMAGE}:${GITHUB_REF_NAME}"
+          docker buildx imagetools create \
+            -t "${DOCKERHUB_USERNAME}/stream-prism:${GITHUB_REF_NAME}" \
+            -t "${DOCKERHUB_USERNAME}/stream-prism:latest" \
+            "$source_image"
+          tag_digest=$(docker buildx imagetools inspect "${DOCKERHUB_USERNAME}/stream-prism:${GITHUB_REF_NAME}" | awk '/^Digest:/ {print $2}')
+          latest_digest=$(docker buildx imagetools inspect "${DOCKERHUB_USERNAME}/stream-prism:latest" | awk '/^Digest:/ {print $2}')
+          ghcr_digest=$(docker buildx imagetools inspect "$source_image" | awk '/^Digest:/ {print $2}')
+          test "$tag_digest" = "$latest_digest"
+          test "$tag_digest" = "$ghcr_digest"
+          raw=$(docker buildx imagetools inspect --raw "${DOCKERHUB_USERNAME}/stream-prism:${GITHUB_REF_NAME}")
+          test "$(jq -r '[.manifests[] | select(.platform.os != "unknown") | (.platform.os + "/" + .platform.architecture)] | sort | join("\n")' <<<"$raw")" = $'linux/amd64\nlinux/arm64'
+          echo "Docker Hub published at the GHCR index digest: ${tag_digest}" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Create and push multi-arch Docker Hub images
-        if: steps.check-dh.outputs.available == 'true'
+  docker-required:
+    name: Docker required
+    if: always()
+    needs: [sha-gate, build, merge-and-verify]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require build and index verification
+        env:
+          SHA_GATE: ${{ needs.sha-gate.result }}
+          BUILD: ${{ needs.build.result }}
+          MERGE: ${{ needs.merge-and-verify.result }}
         run: |
-          echo "${{ steps.meta-dh.outputs.tags }}" | while read -r tag; do
-            [ -z "$tag" ] && continue
-            docker buildx imagetools create -t "$tag" "${tag}-amd64" "${tag}-arm64"
-          done
+          test "$SHA_GATE" = success
+          test "$BUILD" = success
+          test "$MERGE" = success

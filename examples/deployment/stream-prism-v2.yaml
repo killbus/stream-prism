@@ -1,0 +1,65 @@
+# Template only: replace every REPLACE_WITH_* value with data from the trusted
+# implementation publisher before running `stream-prism validate --config`.
+version: "2"
+limits:
+  total_deadline_ms: 30000
+  attempts: 3
+  global_inflight: 128
+  retry_base_delay_ms: 100
+  retry_max_delay_ms: 1000
+  retry_after_cap_ms: 2000
+trust:
+  artifact_bundle: "trusted-capabilities.json"
+  definition_digests:
+    - "sha256:REPLACE_WITH_RESOLVE_DEFINITION_DIGEST"
+    - "sha256:REPLACE_WITH_HLS_DEFINITION_DIGEST"
+    - "sha256:REPLACE_WITH_RENDER_DEFINITION_DIGEST"
+  conformance_record_digests:
+    - "sha256:REPLACE_WITH_RESOLVE_RECORD_DIGEST"
+    - "sha256:REPLACE_WITH_HLS_RECORD_DIGEST"
+    - "sha256:REPLACE_WITH_RENDER_RECORD_DIGEST"
+policies:
+  allowed_playback_origins:
+    - "https://media.example.net"
+bindings:
+  - implementation_id: "resolver.yt-dlp-http"
+    revision: "REPLACE_WITH_PINNED_REVISION"
+    hosting:
+      kind: builtin
+      entrypoint: "resolver.yt-dlp-http.v1"
+      config:
+        wrapper_origin: "https://resolver.internal.example.net"
+        action_path: "/resolve"
+        allowed_resource_hosts: ["youtube.com", "www.youtube.com", "youtu.be"]
+        allowed_source_origins: []
+        allowed_source_host_suffixes: ["googlevideo.com"]
+        allowed_source_headers: ["Cookie", "User-Agent"]
+        maximum_response_bytes: 2097152
+    effects: [network]
+    admission: { inflight: 16, queue: 64 }
+    circuit: { failure_threshold: 5, open_duration_ms: 30000 }
+  - implementation_id: "presenter.example.hls"
+    revision: "REPLACE_WITH_PINNED_REVISION"
+    hosting:
+      kind: rpc
+      endpoint_origin: "https://presenter.internal.example.net"
+    secret_ref: "env://PRESENTER_TOKEN"
+    effects: [network, compute, storage, secret]
+    admission: { inflight: 8, queue: 32 }
+    circuit: { failure_threshold: 5, open_duration_ms: 30000 }
+  - implementation_id: "renderer.safe"
+    revision: "REPLACE_WITH_PINNED_REVISION"
+    hosting: { kind: builtin, entrypoint: "renderer.safe.v1" }
+    effects: []
+    admission: { inflight: 16, queue: 64 }
+    circuit: { failure_threshold: 5, open_duration_ms: 30000 }
+presets:
+  - name: "media-server"
+    ordered_implementations: ["presenter.example.hls"]
+    requirements:
+      accepted_media_types: ["application/vnd.apple.mpegurl"]
+      finite: required
+      random_access: required
+      reconnect: required
+      minimum_lifetime_seconds: 3600
+default_play_preset: "media-server"
