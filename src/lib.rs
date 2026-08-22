@@ -1,4 +1,6 @@
+pub mod admission;
 pub mod config;
+pub mod deployment;
 pub mod domain;
 pub mod error;
 pub mod formatter;
@@ -13,3 +15,5 @@ pub mod renderer;
 pub mod resolver;
 pub mod routes;
 pub mod rpc_presenter;
+pub mod service;
+pub mod telemetry;
