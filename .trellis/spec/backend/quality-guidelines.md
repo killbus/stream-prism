@@ -43,11 +43,17 @@ the repository Rust toolchain.
 - CI Rust job: `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D warnings`, `cargo test`, and dependency audit.
 - Docker job: `docker buildx build` using `Dockerfile` and the Rust 1.96 Alpine builder.
 - Release jobs: create a GitHub release and upload binary assets.
+- Repository-mutating GitHub CLI commands in jobs without checkout must name
+  the repository explicitly, for example
+  `gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false`.
 
 ### 3. Contracts
 
 - `rust-toolchain.toml` pins Rust 1.96 with `rustfmt` and `clippy`.
 - Release jobs require `permissions: contents: write`; CI and Docker retain least-privilege permissions.
+- GitHub Actions jobs have isolated workspaces. A prior job's checkout does not
+  provide `.git` context to a later job; later `gh` commands must use `--repo`
+  (or an explicit `GH_REPO`) when that job does not check out the repository.
 - `rust-toolchain.toml` is excluded from the Docker build context because the base image already supplies the pinned 1.96 toolchain.
 
 ### 4. Validation & Error Matrix
@@ -57,26 +63,36 @@ the repository Rust toolchain.
 | Formatting drift | CI fails at `cargo fmt --check` |
 | Feature/target lint failure | CI fails at full-scope Clippy |
 | Missing release write permission | Release workflow is invalid and must be fixed before publishing |
+| `gh` reports `fatal: not a git repository` in a no-checkout job | Treat as a deterministic workflow defect, not a transient retry; provide explicit repository identity |
 | Toolchain file copied into builder | Fix `.dockerignore` before accepting the build |
 
 ### 5. Good/Base/Bad Cases
 
 - Good: CI and Docker use Rust 1.96; Docker builds without a second toolchain download.
+- Good: release mutation uses `--repo "$GITHUB_REPOSITORY"` and verifies the
+  public release after the draft transition.
 - Base: transient registry failure; rerun the failed workflow job.
-- Bad: use `stable` in CI or copy the local toolchain file into the builder.
+- Bad: rerun a deterministic no-repository-context failure, use `stable` in CI,
+  or copy the local toolchain file into the builder.
 
 ### 6. Tests Required
 
 - Run the four CI Rust checks under Rust 1.96.
 - Parse all workflow YAML files.
 - Build the Docker image and request `/health` from a started container.
+- Review every job independently: a no-checkout job that invokes `gh` must pass
+  `--repo` or `GH_REPO`. After publication, assert the release is public, its
+  tag is exact, and its expected asset set can be downloaded and verified.
 
 ### 7. Wrong vs Correct
 
-Wrong: `toolchain: stable` and a Docker context containing `rust-toolchain.toml`.
+Wrong: a no-checkout publish job runs
+`gh release edit "$GITHUB_REF_NAME" --draft=false` and assumes a checkout from a
+different job is still present.
 
-Correct: `toolchain: "1.96"`, full-scope Clippy, and `rust-toolchain.toml`
-excluded by `.dockerignore`.
+Correct: run
+`gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false`,
+then query the release and verify its state, tag, notes, and complete asset set.
 
 ---
 
