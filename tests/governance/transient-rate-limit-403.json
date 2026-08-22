@@ -1,0 +1,24 @@
+{
+  "scenario_id": "transient-rate-limit-403",
+  "governed": true,
+  "goal_id": "scenario-transient-rate-limit-403",
+  "rule_refs": ["GOV-09", "GOV-11"],
+  "claim": "A 403 with explicit rate-limit evidence remains transient and is rescheduled.",
+  "positive_case": {
+    "evidence": ["HTTP 403", "explicit rate-limit header", "stable goal identity", "scheduled continuation"],
+    "verdict": "CONTINUE",
+    "route": "automatic-retry",
+    "resume_goal_id": "scenario-transient-rate-limit-403",
+    "runtime_adapter": "coordinator-observed-codex-native-child",
+    "automatic_reschedule": true,
+    "user_escalation": false
+  },
+  "negative_case": {
+    "removed_evidence": "explicit rate-limit header",
+    "remaining_evidence": ["HTTP 403", "stable goal identity", "scheduled continuation"],
+    "verdict": "BLOCK",
+    "missing_claim": "the 403 is rate limiting rather than permission denial",
+    "failure_state": "UNKNOWN",
+    "user_escalation": false
+  }
+}

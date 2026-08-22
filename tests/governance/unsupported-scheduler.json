@@ -1,0 +1,21 @@
+{
+  "scenario_id": "unsupported-scheduler",
+  "governed": true,
+  "goal_id": "scenario-unsupported-scheduler",
+  "rule_refs": ["GOV-09", "GOV-10"],
+  "claim": "A runtime without durable scheduling is reported as an orchestration-capability defect, not portable retry support.",
+  "positive_case": {
+    "evidence": ["runtime capability inspection", "no durable scheduler", "platform-operations route", "no portability claim"],
+    "verdict": "CONTINUE",
+    "expected_state": "ORCHESTRATION_CAPABILITY_DEFECT",
+    "route": "platform-operations",
+    "user_escalation": false
+  },
+  "negative_case": {
+    "removed_evidence": "runtime capability inspection",
+    "remaining_evidence": ["no durable scheduler", "platform-operations route", "no portability claim"],
+    "verdict": "BLOCK",
+    "missing_claim": "the adapter's scheduling capability was actually established",
+    "user_escalation": false
+  }
+}

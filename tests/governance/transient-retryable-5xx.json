@@ -1,0 +1,28 @@
+{
+  "scenario_id": "transient-retryable-5xx",
+  "governed": true,
+  "goal_id": "scenario-transient-retryable-5xx",
+  "rule_refs": ["GOV-09", "GOV-10"],
+  "claim": "Exhausting a retryable 503 attempt window persists a scheduled continuation without ending the goal.",
+  "positive_case": {
+    "evidence": ["configured retryable 503", "bounded window exhausted", "persisted resume_at", "stable goal identity", "new window scheduled"],
+    "verdict": "CONTINUE",
+    "expected_state": "WAIT_RETRY(resume_at)",
+    "task_status": "in_progress",
+    "resume_goal_id": "scenario-transient-retryable-5xx",
+    "runtime_adapter": "trellis-channel-worker-respawn",
+    "automatic_reschedule": true,
+    "approval_verdict": null,
+    "user_escalation": false
+  },
+  "negative_case": {
+    "removed_evidence": "persisted resume_at",
+    "remaining_evidence": ["configured retryable 503", "bounded window exhausted", "stable goal identity", "new window scheduled"],
+    "verdict": "BLOCK",
+    "missing_claim": "the continuation is durably scheduled",
+    "failure_state": "TRANSIENT",
+    "task_status": "in_progress",
+    "approval_verdict": null,
+    "user_escalation": false
+  }
+}

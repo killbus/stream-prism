@@ -1,0 +1,19 @@
+{
+  "scenario_id": "deterministic-ci-failure",
+  "governed": true,
+  "goal_id": "scenario-deterministic-ci-failure",
+  "rule_refs": ["GOV-03", "GOV-11"],
+  "claim": "A reproducible failure is routed to diagnosis in its owning boundary rather than transport retry.",
+  "positive_case": {
+    "evidence": ["same revision", "reproducible compiler or workflow error", "owning boundary", "causal diagnostic record"],
+    "verdict": "CONTINUE",
+    "route": "DIAGNOSE",
+    "automatic_retry": false
+  },
+  "negative_case": {
+    "removed_evidence": "reproducible compiler or workflow error",
+    "remaining_evidence": ["same revision", "owning boundary", "causal diagnostic record"],
+    "verdict": "BLOCK",
+    "missing_claim": "the failure is independently deterministic"
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "scenario_id": "irreversible-pre-delivery-gate",
+  "governed": true,
+  "goal_id": "scenario-irreversible-pre-delivery-gate",
+  "rule_refs": ["GOV-06", "GOV-07", "GOV-08"],
+  "claim": "An immutable delivery transition is authorized for the exact reviewed revision and artifacts.",
+  "positive_case": {
+    "evidence": ["user authorization", "independent path verdict", "exact revision identity", "artifact digests", "full-scope verification"],
+    "verdict": "CONTINUE",
+    "route": "DELIVER"
+  },
+  "negative_case": {
+    "removed_evidence": "exact revision identity",
+    "remaining_evidence": ["user authorization", "independent path verdict", "artifact digests", "full-scope verification"],
+    "verdict": "BLOCK",
+    "missing_claim": "the reviewed evidence belongs to the proposed immutable delivery"
+  }
+}

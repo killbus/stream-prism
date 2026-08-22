@@ -1,0 +1,18 @@
+{
+  "scenario_id": "ambiguous-architecture",
+  "governed": true,
+  "goal_id": "scenario-ambiguous-architecture",
+  "rule_refs": ["GOV-01", "GOV-02", "GOV-04", "GOV-05"],
+  "claim": "A material ontology decision has converged before implementation authorization.",
+  "positive_case": {
+    "evidence": ["goal facts", "explicit disagreement", "pressure-test rounds", "rejected alternatives", "decision-owner convergence"],
+    "verdict": "CONTINUE",
+    "route": "authorize-implementation"
+  },
+  "negative_case": {
+    "removed_evidence": "rejected alternatives",
+    "remaining_evidence": ["goal facts", "explicit disagreement", "pressure-test rounds", "decision-owner convergence"],
+    "verdict": "BLOCK",
+    "missing_claim": "alternatives were falsified rather than merely ignored"
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "scenario_id": "transient-429",
+  "governed": true,
+  "goal_id": "scenario-transient-429",
+  "rule_refs": ["GOV-09", "GOV-10"],
+  "claim": "A 429 honors Retry-After and resumes the same goal automatically.",
+  "positive_case": {
+    "evidence": ["HTTP 429", "Retry-After: 120", "stable goal identity", "resume_at no earlier than 120 seconds"],
+    "verdict": "CONTINUE",
+    "route": "automatic-retry",
+    "resume_goal_id": "scenario-transient-429",
+    "runtime_adapter": "trellis-channel-worker-resume",
+    "retry_after_seconds": 120,
+    "request_before_retry_after": false,
+    "automatic_reschedule": true,
+    "user_escalation": false
+  },
+  "negative_case": {
+    "removed_evidence": "stable goal identity",
+    "remaining_evidence": ["HTTP 429", "Retry-After: 120", "resume_at no earlier than 120 seconds"],
+    "verdict": "BLOCK",
+    "missing_claim": "the scheduled retry resumes the same authorized goal",
+    "failure_state": "TRANSIENT",
+    "user_escalation": false
+  }
+}

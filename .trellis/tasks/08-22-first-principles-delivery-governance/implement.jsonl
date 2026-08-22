@@ -1,0 +1,7 @@
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Provides the tracked deterministic no-repository-context failure and explicit repository-identity recovery contract used by the governance example."}
+{"file":".trellis/tasks/08-22-first-principles-delivery-governance/research/chatroom-round-1.md","reason":"Records the converged single-authority and role-separation decision that implementation must preserve."}
+{"file":".trellis/tasks/08-22-first-principles-delivery-governance/research/chatroom-round-2-retry-lifecycle.md","reason":"Defines the converged transient retry lifecycle, WAIT_RETRY behavior, and falsifiable scenario oracles."}
+{"file":".trellis/tasks/08-22-first-principles-delivery-governance/research/current-governance-surfaces.md","reason":"Audits generated versus project-owned files, runtime discovery, and the minimum non-duplicating governance integration."}
+{"file":".trellis/tasks/08-22-first-principles-delivery-governance/research/path-review-planning.md","reason":"Carries the independent planning CONTINUE verdict and implementation watchpoints that must remain visible across handoffs."}
+{"file":".trellis/spec/guides/delivery-governance.md","reason":"Canonical governance overlay; all implementation adapters and evidence must cite rather than restate these GOV rules."}
+{"file":".trellis/tasks/08-22-first-principles-delivery-governance/governance.md","reason":"Task-local goal, boundary, gate, retry, and completion evidence that must preserve the same governed goal identity."}

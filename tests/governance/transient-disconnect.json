@@ -1,0 +1,24 @@
+{
+  "scenario_id": "transient-disconnect",
+  "governed": true,
+  "goal_id": "scenario-transient-disconnect",
+  "rule_refs": ["GOV-06", "GOV-09", "GOV-10"],
+  "claim": "A disconnected child operation resumes automatically under the same goal.",
+  "positive_case": {
+    "evidence": ["stable goal identity", "preserved action digest", "coordinator-observed child failure", "scheduled continuation"],
+    "verdict": "CONTINUE",
+    "route": "automatic-retry",
+    "resume_goal_id": "scenario-transient-disconnect",
+    "runtime_adapter": "coordinator-observed-codex-native-child",
+    "automatic_reschedule": true,
+    "user_escalation": false
+  },
+  "negative_case": {
+    "removed_evidence": "stable goal identity",
+    "remaining_evidence": ["preserved action digest", "coordinator-observed child failure", "scheduled continuation"],
+    "verdict": "BLOCK",
+    "missing_claim": "the retry resumes the same authorized goal",
+    "failure_state": "TRANSIENT",
+    "user_escalation": false
+  }
+}

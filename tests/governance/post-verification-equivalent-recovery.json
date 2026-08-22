@@ -1,0 +1,18 @@
+{
+  "scenario_id": "post-verification-equivalent-recovery",
+  "governed": true,
+  "goal_id": "scenario-post-verification-equivalent-recovery",
+  "rule_refs": ["GOV-08", "GOV-12"],
+  "claim": "Recovery performs only the already-authorized transition against unchanged artifacts.",
+  "positive_case": {
+    "evidence": ["unchanged goal", "same delivery identity", "same artifact digests", "same approval intent", "authoritative external-state read"],
+    "verdict": "CONTINUE",
+    "route": "equivalent-recovery"
+  },
+  "negative_case": {
+    "removed_evidence": "same artifact digests",
+    "remaining_evidence": ["unchanged goal", "same delivery identity", "same approval intent", "authoritative external-state read"],
+    "verdict": "BLOCK",
+    "missing_claim": "the recovery operates on unchanged artifacts"
+  }
+}

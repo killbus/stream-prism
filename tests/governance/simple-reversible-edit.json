@@ -1,0 +1,18 @@
+{
+  "scenario_id": "simple-reversible-edit",
+  "governed": false,
+  "goal_id": "scenario-simple-reversible-edit",
+  "rule_refs": ["GOV-01", "GOV-08"],
+  "claim": "A local reversible documentation edit can use the basic Trellis path.",
+  "positive_case": {
+    "evidence": ["bounded diff", "normal scoped check", "no activation trigger"],
+    "verdict": "CONTINUE",
+    "route": "basic-trellis"
+  },
+  "negative_case": {
+    "removed_evidence": "normal scoped check",
+    "remaining_evidence": ["bounded diff", "no activation trigger"],
+    "verdict": "BLOCK",
+    "missing_claim": "the edit is verified"
+  }
+}

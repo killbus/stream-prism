@@ -1,0 +1,28 @@
+{
+  "id": "first-principles-delivery-governance",
+  "name": "first-principles-delivery-governance",
+  "title": "First-principles delivery governance SOP",
+  "description": "",
+  "status": "in_progress",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "killbus",
+  "assignee": "killbus",
+  "createdAt": "2026-08-22",
+  "completedAt": null,
+  "branch": null,
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "description": "Define an executable governance SOP for first-principles reasoning, boundary control, goal-driven expert convergence, persistent path review, evidence gates, transient retry, immutable release transitions, and learning capture."
+  }
+}

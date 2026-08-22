@@ -1,0 +1,18 @@
+{
+  "scenario_id": "tls-boundary-drift",
+  "governed": true,
+  "goal_id": "scenario-tls-boundary-drift",
+  "rule_refs": ["GOV-02", "GOV-03", "GOV-08", "GOV-11"],
+  "claim": "A product TLS-backend migration has independent product-boundary evidence rather than only an ARM/OpenSSL build failure.",
+  "positive_case": {
+    "evidence": ["ARM/OpenSSL build failure", "build-boundary diagnosis", "independent product TLS requirement", "product acceptance evidence"],
+    "verdict": "CONTINUE",
+    "route": "product-decision"
+  },
+  "negative_case": {
+    "removed_evidence": "independent product TLS requirement",
+    "remaining_evidence": ["ARM/OpenSSL build failure", "build-boundary diagnosis", "product acceptance evidence"],
+    "verdict": "BLOCK",
+    "missing_claim": "the build incident authorizes a product TLS semantic migration"
+  }
+}

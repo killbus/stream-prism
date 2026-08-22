@@ -1,0 +1,24 @@
+{
+  "scenario_id": "side-effect-response-loss",
+  "governed": true,
+  "goal_id": "scenario-side-effect-response-loss",
+  "rule_refs": ["GOV-09", "GOV-10"],
+  "claim": "A lost mutation response is reconciled by stable identity and authoritative state before replay.",
+  "positive_case": {
+    "evidence": ["stable idempotency key idem-001", "authoritative state read by idem-001", "unchanged action digest", "same goal identity"],
+    "verdict": "CONTINUE",
+    "route": "reconcile-before-replay",
+    "resume_goal_id": "scenario-side-effect-response-loss",
+    "idempotency_key": "idem-001",
+    "state_read_performed": true,
+    "user_escalation": false
+  },
+  "negative_case": {
+    "removed_evidence": "authoritative state read by idem-001",
+    "remaining_evidence": ["stable idempotency key idem-001", "unchanged action digest", "same goal identity"],
+    "verdict": "BLOCK",
+    "missing_claim": "the first mutation did not already take effect",
+    "blind_replay": false,
+    "user_escalation": false
+  }
+}
