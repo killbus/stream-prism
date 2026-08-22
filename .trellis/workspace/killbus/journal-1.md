@@ -119,3 +119,24 @@ Released v0.2.0 from immutable RC5 after exact-SHA CI, Docker, five-target prefl
 ### Status
 
 [OK] **Completed**
+
+
+## Session 6: First-principles delivery governance
+
+**Date**: 2026-08-22
+**Task**: First-principles delivery governance
+**Branch**: `main`
+
+### Summary
+
+Added the canonical GOV-01 through GOV-14 delivery-governance contract, proportional activation, bounded Goal-mode expert and reviewer roles, automatic transient retry and safe replay semantics, requirement-level completion audit, an active/archive-aware lightweight validator, and twelve scenario fixtures. Diagnosed and repaired the post-archive validator path defect, preserved unrelated research as untracked files, and archived the task.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `4a04a5f` | (see git log) |
+
+### Status
+
+[OK] **Completed**
