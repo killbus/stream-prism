@@ -1,253 +1,145 @@
 # Error Handling
 
-> How errors are handled in this project.
+> Executable v2 error contracts for the fixed Resolve → Present → Render pipeline.
 
----
-
-## Overview
-
-<!--
-Document your project's error handling conventions here.
-
-Questions to answer:
-- What error types do you define?
-- How are errors propagated?
-- How are errors logged?
-- How are errors returned to clients?
--->
-
-(To be filled by the team)
-
-## Scenario: Stateless Versioned Playback URL
+## Scenario: Public v2 API and typed-port failures
 
 ### 1. Scope / Trigger
 
-Use this contract when changing the `.strm` playback API, its target URL
-parser, or the separate JSON resolution API. Both endpoints are stateless and
-are intended for private deployments.
+Use this contract when changing public routes, request validation, typed-port
+errors, retry/circuit behavior, or startup/readiness validation. StreamPrism is
+a control plane: it returns metadata JSON or a header-only redirect and never
+proxies media bytes.
+
+The removed `/v1/*`, ProviderManifest, OutputProfile, processor-v1, RSS, and M3U
+models are not compatibility surfaces. Do not map new failures back to those
+types or routes.
 
 ### 2. Signatures
 
-- Playback: `GET /v1/play/{scheme}/{host}/{path...}?{raw_query}`
-- JSON: `POST /v1/resolve` with `{ "version": "1", "url": "https://..." }`
-- Resolver: `ProviderRegistry::resolve_stream(&self, url: &str) -> Result<PlaybackTarget, _>`
+- Metadata: `POST /v2/present`
+- Playback: `GET /v2/play/{scheme}/{authority}/{path...}?{raw_query}`
+- Operations: `GET /health/live`, `GET /health/ready`, `GET /metrics`
+- Startup validation: `stream-prism validate --config <deployment.yaml>`
+- Port result: `Result<_, PortError>` where `PortErrorKind` is translated once
+  by the service boundary into `ServiceErrorKind`.
+- Public error: `application/problem+json` using `ProblemDetails`.
 
 ### 3. Contracts
 
-- Decode and validate only `scheme` and `host`.
-- Preserve the escaped remaining path and raw query bytes.
-- Accept only `http` and `https`; reject userinfo and malformed ports.
-- Success is a temporary `307` redirect with `Cache-Control: no-store, private`.
-- JSON success returns only the version and final playback URL, never component
-  source URLs.
-- Unversioned `/resolve`, `/resolve/*`, query-based `url`, and `format=json`
-  playback forms are deliberately unregistered and return `404`.
-- Do not add tokens, sessions, URL mappings, caching, or persistence.
+`POST /v2/present` accepts exactly:
+
+```json
+{
+  "resource": { "url": "https://example.invalid/watch" },
+  "preset": "media-server"
+}
+```
+
+`preset` and `requirements` are mutually exclusive. When explicit requirements
+are used, they contain `accepted_media_types`, `finite`, `random_access`,
+`reconnect`, and `minimum_lifetime_seconds`. Unknown fields and bodies above
+64 KiB are rejected.
+
+Every public failure body follows RFC 9457 shape:
+
+```json
+{
+  "type": "urn:stream-prism:problem:temporarily_unavailable",
+  "title": "Temporarily unavailable",
+  "status": 503,
+  "code": "temporarily_unavailable",
+  "detail": "safe bounded text",
+  "correlation_id": "optional"
+}
+```
+
+- `type`, `title`, `status`, and `code` are required.
+- `detail` is safe-to-disclose text and is bounded to 512 characters.
+- Never expose source URLs, signed queries, secret values, upstream bodies, or
+  internal error chains.
+- `/v2/play` success is a bodyless `307` with `Location` and exact
+  `Cache-Control: no-store, private`.
+- `/v2/present` success is metadata JSON only. Returning the other delivery
+  variant at either route is an implementation contract violation.
+- Retry only retryable transport/overload failures while the total deadline and
+  attempt budget remain. A logical operation retains bounded admission
+  residency across backoff; each attempt holds an execution permit only while
+  executing. Jitter is request-derived to avoid synchronized retries.
+- Circuit/quarantine transitions are epoch-guarded. Completion from an older
+  attempt must not overwrite a newer Open or Quarantined state; quarantine is
+  sticky until a new validated deployment snapshot.
+- All builtin binding identity, descriptor semantics, effects, entrypoint, and
+  constructability checks finish before the first RPC handshake. A deployment
+  that fails any such check never becomes ready.
 
 ### 4. Validation & Error Matrix
 
-| Condition | Response |
+| Condition | Status / code |
 | --- | --- |
-| Scheme is not `http` or `https` | `400 Bad Request` |
-| Empty, malformed, userinfo-bearing host, or invalid port | `400 Bad Request` |
-| Invalid percent escape in the path | `400 Bad Request` |
-| No matching provider or generic provider transport failure | Existing `500` behavior |
-| Provider execution timeout (`exit_code == -1`) | `504 Gateway Timeout` |
-| Other provider execution failure | `502 Bad Gateway` |
-| Provider returns a non-HTTP(S) stream URL | `502 Bad Gateway` |
+| Malformed JSON, unknown field, invalid URL/preset/requirements/play target | `400 invalid_request` |
+| Resource scheme or resolver coverage is unsupported | `404 resource_not_supported` |
+| No trusted implementation satisfies the requested guarantees | `422 requirements_unsatisfied` |
+| Upstream rejects configured authorization | `502 upstream_unauthorized` |
+| Non-retryable upstream execution failure | `502 upstream_failure` |
+| Adapter violates its trusted descriptor or response contract | `502 implementation_contract_violation` |
+| Admission saturation, open circuit, or exhausted retryable availability failure | `503 temporarily_unavailable` |
+| Startup snapshot is not ready | `503 deployment_not_ready` |
+| Total logical-operation deadline is exhausted | `504 deadline_exceeded` |
+| Liveness probe while the process is running | `200 {"status":"live"}` |
+| Readiness before a validated snapshot | `503 {"status":"not_ready"}` |
+
+Startup/configuration errors are reported by stable `DeploymentErrorCode` plus
+a configuration path; they are not converted into public problem responses.
+Validation must reject unknown fields, invalid bounds/origins/secret refs,
+untrusted definitions or records, incompatible bindings, and handshake identity
+mismatches.
 
 ### 5. Good / Base / Bad Cases
 
-- Good: `/v1/play/https/example.com%3A8443/a%2Fb?id=1&id=2` reconstructs
-  `https://example.com:8443/a%2Fb?id=1&id=2`.
-- Base: `/v1/play/https/example.com` enters Provider lookup without adding `/`.
-- Bad: `/v1/play/https/example.com:bad/file` returns `400`.
-- Removed: every unversioned `/resolve` playback form returns `404`.
+- Good: a transient `503` from Present is retried with the same sealed
+  invocation and idempotency identity; after success, `/v2/play/...` returns a
+  safe `307` to an allowlisted HLS VOD URL.
+- Base: a sole source satisfying Direct's exact contract uses the builtin
+  presenter and preserves that source without claiming new seek guarantees.
+- Bad: an RPC presenter returns a URL on a disallowed origin or claims
+  guarantees absent from its trusted conformance record; Core returns
+  `502 implementation_contract_violation` without exposing the response body.
+- Bad: a builtin Direct descriptor has the wrong input contract or guarantee
+  basis while another RPC binding is configured; deployment validation fails
+  before making any handshake call.
 
 ### 6. Tests Required
 
-- Parser: assert raw query, `%2F`, and numeric `host:port` round-trip exactly.
-- Router: assert `/v1/play` and `POST /v1/resolve` reach Provider lookup.
-- Migration: assert every unversioned `/resolve` form returns `404`.
-- Boundary: assert invalid scheme, empty/userinfo host, malformed port, and bad
-  percent escape return `400`.
-- Response: assert redirect status `307`, `Cache-Control`, and versioned JSON
-  containing only the final playback URL.
+- Route tests assert strict request decoding, preset/requirements exclusivity,
+  raw escaped path/query preservation, bad scheme/authority/percent rejection,
+  metadata shape, and bodyless 307 headers.
+- Error-table tests assert every `ServiceErrorKind` maps to its frozen HTTP
+  status, code, title, and problem type with `application/problem+json`.
+- Pipeline tests assert typed port failures map once, response bodies are safe,
+  requirements are enforced, and the wrong delivery variant becomes a contract
+  violation.
+- Operational tests assert global/per-implementation bounds, queued admission,
+  deadline-bounded retries, stable idempotency, jitter, retry-permit release,
+  epoch-safe circuit transitions, and sticky quarantine.
+- Deployment tests assert invalid config/trust/secrets/bounds/bindings cannot
+  create `ReadyDeployment`, handshake identity is exact, and invalid builtin
+  metadata yields zero RPC handshake calls.
+- Migration tests assert removed `/v1/*` routes return `404`; they must not keep
+  legacy handlers, models, dependencies, or configuration alive.
 
 ### 7. Wrong vs Correct
 
-Wrong: rely only on `Authority::port_u16()`. A textual port such as `:bad` can
-be exposed as no parsed port and escape that check.
+Wrong: infer a concrete `mux`, `hls_vod`, or `dash_static` operation from an
+`output_profile`, then translate its failures into processor-specific public
+messages.
 
-Correct: parse the authority, then explicitly validate the raw port suffix
-(including bracketed IPv6 handling) as a non-empty `u16` when present.
+Correct: select a trusted Present implementation from requested media types and
+guarantees, execute its sealed typed-port invocation, and expose only the frozen
+v2 problem taxonomy.
 
----
+Wrong: start RPC handshakes and discover at the first request that a builtin
+binding's descriptor is incompatible.
 
-## Scenario: One-Step Composite Media Processing
-
-### 1. Scope / Trigger
-
-Use this contract when a provider maps one video source and one audio source
-and StreamPrism must obtain a final playback target from an external HTTP
-media processor. Core remains a stateless control plane: it neither streams
-media bytes nor owns the processor's manifests, segments, or session lifetime.
-
-### 2. Signatures
-
-- Resolver: `ProviderRegistry::resolve_stream(&self, url: &str) -> Result<PlaybackTarget, ProviderError>`
-- Processor client: `ProcessorClient::process(&self, config, resolution, request_id) -> Result<PlaybackTarget, ProviderError>`
-- Processor request: `POST media_processor.endpoint` with protocol JSON and
-  `Idempotency-Key: <request_id>`
-- Public responses: `GET /v1/play/*` redirects to the final playback URL;
-  `POST /v1/resolve` returns that URL in versioned JSON.
-
-### 3. Contracts
-
-- Accept exactly one `video` and one `audio` source for the composite path.
-- Send protocol version `"1"`, operation `"mux"`, both typed sources, and an
-  `hls-vod` or `dash-static` output profile in one processor request shape.
-- Derive one stable request ID from the provider, target, complete normalized
-  source data, and output profile. Reuse both the same serialized body and the
-  same `Idempotency-Key` for every retry.
-- Retry transport disconnects and HTTP `429`, `502`, `503`, and `504` only
-  before the client response begins. Attempts are bounded to `1..=5`; usable
-  `Retry-After` values are honored only up to the safety cap.
-- Processor timeouts are `1..=120` seconds per attempt. Processor request and
-  response bodies are bounded; configured protocol headers cannot override
-  Core's `Content-Type` or `Idempotency-Key`.
-- Do not follow processor redirects. Validate the returned protocol version,
-  HTTP(S) playback URL, profile-specific content type, and optional RFC 3339
-  expiry before returning a target.
-- Log only processor/playback hosts, status, and attempt metadata. Never log
-  signed source/playback queries, configured headers, credentials, or response
-  bodies.
-
-### 4. Validation & Error Matrix
-
-| Condition | Public response |
-| --- | --- |
-| Composite source has no configured processor | `502 Media resolution failed` |
-| Invalid source URL, response JSON, playback URL, profile MIME, or expiry | `502 Media resolution failed` |
-| Non-retryable processor 4xx | One attempt, then `502 Media resolution failed` |
-| Exhausted processor `502` | `502 Media resolution failed` |
-| Exhausted processor `429`/`503` or transport disconnect | `503 Media processor unavailable` |
-| Exhausted processor `504` or per-attempt timeout | `504 Media processor timed out` |
-| Invalid trusted processor configuration | `500 Media processor is misconfigured` |
-
-### 5. Good / Base / Bad Cases
-
-- Good: a video/audio resolution receives one HLS VOD URL after a transient
-  `503`; both attempts carry the identical request body and idempotency key.
-- Base: one muxed source bypasses the processor and retains the direct `307`
-  path.
-- Bad: a processor returns a live-stream MIME for an `hls-vod` request, a
-  `file:` URL, or malformed JSON; Core rejects it without retrying or exposing
-  the body.
-
-### 6. Tests Required
-
-- Mapper: assert one video plus one audio source, including metadata and
-  trusted static headers, without provider-specific Rust branches.
-- Processor mock: assert request version/operation/profile/source shape,
-  protected headers, and exactly one successful call.
-- Retry: cover `429`, `502`, `503`, `504`, transport disconnect, bounded
-  exhaustion, timeout, stable idempotency, and one-attempt non-retryable 4xx.
-- Validation: reject oversized bodies/metadata, non-HTTP(S) URLs, wrong
-  protocol version, wrong profile MIME, invalid expiry, and unknown fields.
-- Routes: assert safe `502`/`503`/`504` bodies, direct/composite `307`, and that
-  JSON exposes only the final playback URL.
-
-### 7. Wrong vs Correct
-
-Wrong: generate a new idempotency key after a disconnect, or return an ffmpeg
-stdout stream and claim it supports arbitrary seek.
-
-Correct: retry the identical job identity before the Core response begins and
-redirect only to a processor-owned, reconnect-safe HLS VOD or static DASH
-resource with stable segments for its advertised lifetime.
-
----
-
-## Error Types
-
-<!-- Custom error classes/types -->
-
-(To be filled by the team)
-
----
-
-## Error Handling Patterns
-
-<!-- Try-catch patterns, error propagation -->
-
-(To be filled by the team)
-
----
-
-## API Error Responses
-
-<!-- Standard error response format -->
-
-(To be filled by the team)
-
----
-
-## Common Mistakes
-
-<!-- Error handling mistakes your team has made -->
-
-### Provider wrapper execution envelope
-
-#### 1. Scope / Trigger
-
-Use this contract for provider responses from `ytdlp-http-wrapper` and any
-provider exposing the same response envelope.
-
-#### 2. Signatures
-
-- `ProviderRegistry::resolve_stream(&self, url: &str) -> Result<PlaybackTarget, ProviderError>`
-- `ProviderError::Execution { exit_code: i64, stderr: String }`
-
-#### 3. Contracts
-
-- HTTP 2xx only means the wrapper request completed; a numeric `exit_code`
-  carries process success or failure.
-- `exit_code == 0` and an absent or non-numeric `exit_code` are accepted.
-- A numeric nonzero exit is rejected before `stdout` is mapped. Only the first
-  trimmed stderr line, bounded to 512 characters, is retained for logs.
-- Clients receive `504 Provider execution timed out` for `exit_code == -1`;
-  other execution failures receive `502 Provider execution failed`.
-- Successful resolution logs only the destination host, never the signed URL.
-
-#### 4. Validation & Error Matrix
-
-| Condition | Response |
-| --- | --- |
-| Missing/non-numeric `exit_code` | Existing mapping flow |
-| `exit_code == 0` | Existing mapping flow |
-| `exit_code == -1` | `504 Gateway Timeout` |
-| Other numeric nonzero exit | `502 Bad Gateway` |
-| Successful envelope maps to non-HTTP(S) URL | `502 Bad Gateway` |
-
-#### 5. Good / Base / Bad Cases
-
-- Good: `{ "exit_code": 0, "stdout": "https://cdn.example/video" }` maps normally.
-- Base: `{ "stdout": "https://cdn.example/video" }` remains compatible.
-- Bad: `{ "exit_code": 1, "stdout": "", "stderr": "Incomplete ID" }`
-  returns a provider execution error before URL validation.
-
-#### 6. Tests Required
-
-- Assert zero, absent, and non-numeric exit codes remain accepted.
-- Assert nonzero exit returns the bounded first stderr line.
-- Assert `-1` maps to 504 and another nonzero value maps to 502.
-- Assert malformed successful output remains distinct from execution failure.
-
-#### 7. Wrong vs Correct
-
-Wrong: treat HTTP 200 with empty `stdout` as a successful provider response and
-return a generic invalid URL error.
-
-Correct: inspect numeric `exit_code` at `invoke_action`, reject nonzero exits,
-and map the typed error to a safe status/message at the resolve route.
+Correct: validate every builtin binding against the immutable registry snapshot
+first; only then perform required RPC handshakes and publish readiness.
