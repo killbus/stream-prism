@@ -12,3 +12,4 @@ pub mod registry;
 pub mod renderer;
 pub mod resolver;
 pub mod routes;
+pub mod rpc_presenter;
